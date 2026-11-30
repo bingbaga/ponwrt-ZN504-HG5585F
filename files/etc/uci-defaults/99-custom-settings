@@ -12,11 +12,16 @@ if [ -f /etc/init.d/packet_steering ]; then
     /etc/init.d/packet_steering stop 2>/dev/null || true
 fi
 
-# 1.1 默认全开启 Firewall4 硬件流卸载、FullCone NAT 与原生 mtu_fix
+# 1.1 默认全开启 Firewall4 硬件流卸载、关闭 FullCone 与原生 mtu_fix，并接入 Honk/PPE 精确门控
 uci -q batch <<'UCIEOF'
 set firewall.@defaults[0].flow_offloading='1'
 set firewall.@defaults[0].flow_offloading_hw='1'
-set firewall.@defaults[0].fullcone='1'
+set firewall.@defaults[0].fullcone='0'
+set firewall.honk_ppe_gate=include
+set firewall.honk_ppe_gate.type='script'
+set firewall.honk_ppe_gate.path='/usr/libexec/honk-ppe-gate.sh'
+set firewall.honk_ppe_gate.fw4_compatible='1'
+set firewall.honk_ppe_gate.enabled='1'
 commit firewall
 UCIEOF
 
@@ -43,12 +48,16 @@ commit uhttpd
 UCIEOF
 chmod -x /usr/libexec/rpcd/luci.airoha_npu.bak 2>/dev/null || true
 
-# 1.2b 无线防误踢与 PMKSA 快速重连缓存预置（解决 Apple 移动设备休眠断连）
+# 1.2b 无线 802.11k/v 漫游、PMKSA 快速重连与低噪日志预置（纯通用参数）
 for iface in default_radio0 default_radio1; do
     if uci -q get "wireless.$iface" >/dev/null 2>&1; then
-        uci -q set "wireless.$iface.disassoc_low_ack=0"
+        uci -q set "wireless.$iface.ieee80211k=1"
+        uci -q set "wireless.$iface.bss_transition=1"
+        uci -q set "wireless.$iface.ieee80211v=1"
+        uci -q set "wireless.$iface.disassoc_low_ack=1"
         uci -q set "wireless.$iface.auth_cache=1"
         uci -q set "wireless.$iface.ieee80211w=1"
+        uci -q set "wireless.$iface.log_level=3"
     fi
 done
 uci -q commit wireless 2>/dev/null || true
@@ -145,11 +154,11 @@ if [ -f /etc/config/tailscale ]; then
     uci -q commit tailscale
 fi
 
-# 4. 代理与网络配置目录预置及清理旧 3:1:2 亲和性残留脚本
+# 4. 代理与网络配置目录预置、赋予统一调优与门控脚本权限并清理旧冲突脚本残留
 mkdir -p /etc/honk
-rm -f /etc/hotplug.d/net/99-wifi-affinity /etc/hotplug.d/net/99-mt7916-cpu-affinity /etc/init.d/mt7916_affinity /etc/rc.d/S99mt7916_affinity /usr/sbin/pin-wifi-cpus.sh 2>/dev/null || true
+rm -f /etc/hotplug.d/net/99-wifi-affinity /etc/hotplug.d/net/99-mt7916-cpu-affinity /etc/init.d/mt7916_affinity /etc/rc.d/S99mt7916_affinity /usr/sbin/pin-wifi-cpus.sh /etc/hotplug.d/net/98-pppoe-rps /etc/hotplug.d/net/99-multicast /etc/sysctl.d/98-bt-conntrack.conf /etc/sysctl.d/99-bt-ppe-tuning.conf /etc/sysctl.d/99-custom-net-optimization.conf /etc/sysctl.d/99-memory-optimized.conf 2>/dev/null || true
+chmod +x /usr/libexec/ponwrt-net-tuning.sh /usr/libexec/honk-ppe-gate.sh /etc/hotplug.d/net/98-ponwrt-net /etc/hotplug.d/iface/98-ponwrt-tuning 2>/dev/null || true
 chmod +x /etc/hotplug.d/net/50-fw4-bridge-reload 2>/dev/null || true
-chmod +x /etc/hotplug.d/net/99-multicast 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/90-ipv6-fix 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/95-iptv-m3u-ip 2>/dev/null || true
 
@@ -158,76 +167,9 @@ if [ -n "$LAN_IP" ] && [ -f /www/iptv.m3u ]; then
     sed -i -E "s|http://[0-9.]+(/[0-9]+)?:4022/rtp/|http://${LAN_IP}:4022/rtp/|g" /www/iptv.m3u 2>/dev/null
 fi
 
-# 5. 优化开机 rc.local：满频 performance + 以太网核心硬中断分核（解放 CPU0）
-cat << 'RCLOCAL' > /etc/rc.local
-# Put your custom commands here that should be executed once
-# the system init finished. By default this file does nothing.
-
-# 1. 仅当非 PPPoE 主路由（如作为纯旁路由）且缺失默认路由时才回退 fe80::1
-if [ "$(uci -q get network.wan.proto)" != "pppoe" ] && [ ! -d /sys/class/net/pppoe-wan ]; then
-    if ! ip -6 route show default 2>/dev/null | grep -q 'default'; then
-        ip -6 route replace default via fe80::1 dev br-lan 2>/dev/null
-    fi
-fi
-
-# 2. 重新加载高通量网络缓冲与 IPTV UDP 核心参数
-sysctl -p /etc/sysctl.d/99-custom-net-optimization.conf 2>/dev/null
-
-# 3. 提升核心网桥与有线网口队列深度为 5000，消除突发高码流丢包（不篡改 Wi-Fi AQL/txqueuelen）
-ip link set br-lan txqueuelen 5000 2>/dev/null
-for dev in lan1 lan2 lan3 lan4 eth1 pon0 pppoe-wan; do
-    ip link set "$dev" txqueuelen 5000 2>/dev/null
-done
-
-# 4. 放行 LLDP 0x4000 避免下挂 AP 组播心跳产生 rx_dropped
-echo 0x4000 > /sys/devices/virtual/net/br-lan/bridge/group_fwd_mask 2>/dev/null
-for eth_port in /sys/devices/virtual/net/br-lan/brif/lan* /sys/devices/virtual/net/br-lan/brif/eth* /sys/devices/virtual/net/br-lan/brif/pon*; do
-    [ -d "$eth_port" ] && echo 2 > "$eth_port/multicast_router" 2>/dev/null
-done
-
-# 5. 科学分核以太网核心硬中断（彻底解放 CPU0，保留 NAPI 线程全核自由调度）
-pin_irq() {
-    local irq_num
-    irq_num=$(awk -v name="$1" '$NF == name { gsub(":", "", $1); print $1; exit }' /proc/interrupts)
-    [ -n "$irq_num" ] && [ -w "/proc/irq/$irq_num/smp_affinity_list" ] && echo "$2" > "/proc/irq/$irq_num/smp_affinity_list" 2>/dev/null || true
-}
-pin_irq "airoha_eth.0" 1
-pin_irq "airoha_eth.4" 2
-
-# 6. 锁定 CPU performance 满频 (1200 MHz)，消除 ondemand 升频滞后
-for g in /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor; do
-    [ -w "$g" ] && echo performance > "$g" 2>/dev/null || true
-done
-
-# 7. 调优 PPE 流表硬件加速触发门限（降至 5 pps）
-if [ -w /sys/kernel/debug/ppe/bind_rate ]; then
-    echo "5 5" > /sys/kernel/debug/ppe/bind_rate 2>/dev/null
-fi
-
-ethtool -K tailscale0 rx-udp-gro-forwarding on rx-gro-list off 2>/dev/null || true
-ethtool -K pppoe-wan gro on 2>/dev/null
-
-# 8. 保护光纤心跳进程 airoha-pond：免疫 OOM Killer (-1000)
-for p in $(pgrep airoha-pond 2>/dev/null); do
-    echo -1000 > "/proc/$p/oom_score_adj" 2>/dev/null
-done
-
-# 9. 限制 honk cgroup memory.high (85MB)
-echo 89128960 > /sys/fs/cgroup/services/honk/memory.high 2>/dev/null || true
-[ -d /sys/fs/cgroup/services/honk/honk ] && echo 89128960 > /sys/fs/cgroup/services/honk/honk/memory.high 2>/dev/null || true
-
-tailscale set --accept-routes=false 2>/dev/null || true
-
-exit 0
-RCLOCAL
-
-# 6. 清理虚假 ZRAM 配置与无效 compact 定时任务（无 kmod-zram 下避免内核空转）
-uci -q delete system.@system[0].zram_size_mb 2>/dev/null || true
-uci -q delete system.@system[0].zram_comp_algo 2>/dev/null || true
+# 6. 启用 ZRAM lzo-rle 压缩算法（与固件内置 zram-swap 保持一致）
+uci -q set system.@system[0].zram_comp_algo='lzo-rle'
 uci -q commit system
-if [ -f /etc/crontabs/root ]; then
-    sed -i '/zram0\/compact/d' /etc/crontabs/root 2>/dev/null || true
-fi
 
 # 8. QWRT 经典性能调优：iperf3 测速绑定 Core 3、wget 证书防抖、dnsmasq 降噪
 sed -i '/iperf3=/d' /etc/profile 2>/dev/null
@@ -238,7 +180,7 @@ echo "log-facility=/dev/null" >> /etc/dnsmasq.conf
 
 # 9. 烽火 (FiberHome) PON 认证与代理配置跨版本升级自动保护机制
 SYSUPGRADE_CONF="/etc/sysupgrade.conf"
-for path in "/etc/config/pon" "/etc/fiberhome_pon_backup.uci" "/etc/fiberhome_pon_info.txt" "/usr/sbin/backup-fiberhome-pon.sh" "/usr/sbin/restore-fiberhome-pon.sh" "/etc/honk" "/etc/config/honk" "/etc/nftables.d/30-sidestore.nft"; do
+for path in "/etc/config/pon" "/etc/fiberhome_pon_backup.uci" "/etc/fiberhome_pon_info.txt" "/usr/sbin/backup-fiberhome-pon.sh" "/usr/sbin/restore-fiberhome-pon.sh" "/etc/honk" "/etc/config/honk" "/etc/sysctl.d/99-ponwrt-optimized.conf" "/usr/libexec/ponwrt-net-tuning.sh" "/usr/libexec/honk-ppe-gate.sh" "/etc/nftables.d/30-sidestore.nft"; do
     if ! grep -q "^$path" "$SYSUPGRADE_CONF" 2>/dev/null; then
         echo "$path" >> "$SYSUPGRADE_CONF"
     fi
