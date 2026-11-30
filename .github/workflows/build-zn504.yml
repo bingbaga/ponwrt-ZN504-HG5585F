@@ -164,28 +164,15 @@ jobs:
           tag_name: ${{ steps.tag.outputs.release_tag }}
           name: PonWrt ZN504XG-D & HG5585F 聚合增强固件 (${{ steps.tag.outputs.release_tag }})
           body: |
-            ## 🌟 相比前一版本（v2026.11.20-0146）的核心更新与变化
+            ## 相比上一版（v2026.11.22-1128）的功能变化
 
-            ### 1. 原生集成 `luci-app-honk` 图形化 Web 管理插件与全中文语言包
-            - **开箱即用 Web 界面**：固件内置完整的 `luci-app-honk` 前端组件，在 LuCI「服务」菜单下直接展示为 **「Honk 透明代理」**；
-            - **图形化控制与在线编辑**：支持在 Web 界面实时查看核心运行状态、启停管理、语法高亮在线编辑与保存 `/etc/honk/config.dae`、实时日志追踪及联动 doona Web 仪表盘；
-            - **全中文本地化支持**：同步集成 `luci-i18n-honk-zh-cn` 中文语言包（`po/zh_Hans/luci-app-honk.po`），彻底告别纯命令行维护。
+            ### 1. 内核与底层修复
+            - **加固 AN7581 桥接硬件流卸载（`932`）**：改用 RCU 无锁 `dev_fill_forward_path()` 解析桥接从口，消除 `ASSERT_RTNL` 竞态隐患。
+            - **修复 NPU 邮箱门铃写序竞态（`995`）**：修正 `MBQ0_CTRL(3)` 与门铃 `CTRL(2)` 写序并补充 DMA 内存屏障，消除偶发 `-ETIMEDOUT`。
+            - **修复多机型构建 `DEVICE_DTS_EXTRA` 泄漏**：清理 `include/image.mk` 变量初始化与导出。
 
-            ### 2. 内置终端双核透明代理交互式管理面板（`sb-honk`）
-            - **终端管理控制台**：内置轻量高效的终端交互式控制台 `/usr/bin/sb-honk`（支持快捷软链 `sb`、`sb-bonk`）；
-            - **一键互斥切换与流卸载联动**：支持 Sing-Box（TUN 裸核模式）与 Honk（eBPF 零开销旁路）一键平滑互斥切换，自动联动防火墙 Flow Offload 与硬件 PPE 加速切换，并接管 Dnsmasq 5353 零泄露上游；
-            - **安全脱敏与模块解耦**：彻底剥离任何私人节点与测试域名，内置安全的配置校验与通用 GitHub 远程订阅拉取机制。
-
-            ### 3. 修复 Airoha NPU / Frame Engine 仪表盘 Wi-Fi 客户端显示为 0 的 Bug
-            - **信道频段动态识别**：重构 `luci.airoha_npu` 中的频段扫描匹配逻辑，由过去硬编码接口名改为根据信道无线频率动态判别（`<3000MHz` 归类为 2.4G，`<5900MHz` 归类为 5G）；
-            - **统计恢复**：彻底解决上一版本在 `phy0-ap0` / `phy1-ap0` 接口命名下 2.4G / 5G 关联客户端数始终显示为 `0 sta` 的缺陷，精准恢复各频段在线客户端统计与重传率显示。
-
-            ### 4. 系统内存防抖与 Web 进程并发优化
-            - **消灭 kswapd0 内存颠簸**：固化 `vm.swappiness=0` 与 `vm.percpu_pagelist_high_fraction=128`，消除无 Swap 分区环境下内核线程在内存高水位时的激进回收与 CPU 占用抖动；
-            - **Web 并发处理能力提升**：`uhttpd` 最大请求并发数由 3 提升至 16，彻底消除 LuCI 多页面并行加载与高频 RPC 轮询时的连接排队与卡顿。
-
-            ### 5. 局域网服务与持久化升级清单完善
-            - **SideStore 局域网回环修复**：内置 `30-sidestore.nft`，修复 iOS 设备（SideStore / AltStore）跨网段局域网证书自签名与握手回环；
-            - **清理冗余网络脚本**：移除陈旧冲突的 4 套 3:1:2 绑核脚本与重复的 MSS 钳制文件，开机由系统内核自主均衡多核心软中断；
-            - **升级白名单固化**：扩展 `/etc/sysupgrade.conf`，将 Honk 核心组件、LuCI 静态资源与关键网络调优脚本纳入系统升级保护白名单，后续固件升级自动无感保留全量配置。
+            ### 2. 网络、内存与 Honk/PPE 协同优化
+            - **单一权威网络与内存调优**：整合原 4 份冲突 sysctl 与分散热插拔脚本，统一收敛为 `/etc/sysctl.d/99-ponwrt-optimized.conf` 与 `/usr/libexec/ponwrt-net-tuning.sh`（有线/PON 硬中断与 RPS 迁至 CPU1–3、无线免 RPS 保留 CPU0 亲和、`fq_codel + bbr`、`nf_conntrack_acct=0`、`vm.swappiness=60` 配合 `zram-swap (lzo-rle)`）。
+            - **新增 Honk eBPF 与硬件 PPE 精确共存门控**：内置 `/usr/libexec/honk-ppe-gate.sh` 并接入 `firewall4` 与 `honk` 启停钩子，仅放行直连标记流进硬件 PPE，同时将 `honk` cgroup 内存护栏放宽至 `128 MiB high / 160 MiB max`。
+            - **默认网络配置收敛**：默认关闭 `fullcone` 以提升与 `honk + flow_offloading_hw` 协同稳定性，无线默认启用 802.11k/v 漫游参数与降噪日志，并将新调优脚本纳入 `/etc/sysupgrade.conf` 升级保护。
           files: output/*
