@@ -40,7 +40,9 @@ if [ "$1" = "netdev" ] && [ -n "$2" ]; then
     exit 0
 fi
 
-# 1. 硬中断分核：有线/PON 中断迁至 CPU1/2/3，5GHz mt7915-npu-rx 迁至 CPU2 避免与 WED1 抢占 CPU0
+# 1. 硬中断分核：四核隔离减少 WED/NPU/Ethernet 争抢
+#    CPU0: 2.4G NPU RX + PON; CPU1: eth.0 + mt7915e(WED1);
+#    CPU2: eth.4 独占;         CPU3: 5GHz NPU RX 独占
 pin_irq() {
     local irq_num
     irq_num=$(awk -v name="$1" '$NF == name { gsub(":", "", $1); print $1; exit }' /proc/interrupts)
@@ -48,16 +50,17 @@ pin_irq() {
         echo "$2" > "/proc/irq/$irq_num/smp_affinity_list" 2>/dev/null || true
 }
 pin_irq "airoha_eth.0" 1
+pin_irq "mt7915e" 1
 pin_irq "airoha_eth.4" 2
-pin_irq "1fb64000.ethernet" 3
-pin_irq "airoha-xpon-phy" 3
+pin_irq "1fb64000.ethernet" 0
+pin_irq "airoha-xpon-phy" 0
 
 npu_idx=0
 for irq_num in $(awk '$NF == "mt7915-npu-rx" { gsub(":", "", $1); print $1 }' /proc/interrupts); do
     if [ "$npu_idx" -eq 0 ]; then
         [ -w "/proc/irq/$irq_num/smp_affinity_list" ] && echo 0 > "/proc/irq/$irq_num/smp_affinity_list" 2>/dev/null || true
     elif [ "$npu_idx" -eq 1 ]; then
-        [ -w "/proc/irq/$irq_num/smp_affinity_list" ] && echo 2 > "/proc/irq/$irq_num/smp_affinity_list" 2>/dev/null || true
+        [ -w "/proc/irq/$irq_num/smp_affinity_list" ] && echo 3 > "/proc/irq/$irq_num/smp_affinity_list" 2>/dev/null || true
     fi
     npu_idx=$((npu_idx + 1))
 done
