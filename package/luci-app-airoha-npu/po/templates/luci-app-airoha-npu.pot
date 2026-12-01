@@ -115,6 +115,18 @@ msgstr ""
 msgid "Drop %s"
 msgstr ""
 
+#: feeds/luci/applications/luci-app-airoha-npu/htdocs/luci-static/resources/view/airoha_npu/status.js
+msgid "NPU to host %s"
+msgstr ""
+
+#: feeds/luci/applications/luci-app-airoha-npu/htdocs/luci-static/resources/view/airoha_npu/status.js
+msgid "Wi-Fi uplink packets not bound in PPE, delivered to the host by the NPU. Not packet loss."
+msgstr ""
+
+#: feeds/luci/applications/luci-app-airoha-npu/htdocs/luci-static/resources/view/airoha_npu/status.js
+msgid "NPU RX descriptor errors plus Wi-Fi interface drops"
+msgstr ""
+
 #: feeds/luci/applications/luci-app-airoha-npu/htdocs/luci-static/resources/view/airoha_npu/status.js:346
 #: feeds/luci/applications/luci-app-airoha-npu/htdocs/luci-static/resources/view/airoha_npu/status.js:367
 msgid "Error: %s"

@@ -595,12 +595,37 @@ get_frame_engine() {
 	local cdm2_rxcpud=$(($(devmem 0x1fb515a0)))
 	local cdm2_rxhwfd=$(($(devmem 0x1fb515a4)))
 
+	# Wi-Fi 真实丢包与 NPU 回送统计。
+	# 98K NPU（MT7916 RX-only）运行时，未命中 PPE 绑定表的 Wi-Fi 上行包
+	# （去本机、DNS/ARP、被代理接管的流等）由 NPU 直接交给 Linux，FE 同时在
+	# PSE P7 (CDM4) 释放查表副本并累加 0x1fb5013c。该计数与 Wi-Fi 接口
+	# rx_packets 一一对应，是正常回送而非丢包，因此单独上报；真实丢包取自
+	# npu_rx 的描述符错误/分配失败/短帧计数与 Wi-Fi 接口的 rx/tx_dropped。
+	local npu_rx_file npu_rx_active=false wifi_drop=0 iface stat
+	npu_rx_file=$(ls /sys/kernel/debug/ieee80211/phy*/mt76/npu_rx 2>/dev/null | head -n 1)
+	if [ -n "$npu_rx_file" ] && grep -q '^started: 1' "$npu_rx_file" 2>/dev/null; then
+		npu_rx_active=true
+		wifi_drop=$(awk '/^band[0-9]+: napi_polls=/ {
+			for (i = 2; i <= NF; i++) {
+				split($i, kv, "=")
+				if (kv[1] == "invalid_desc" || kv[1] == "alloc_fail" || kv[1] == "short_frame")
+					s += kv[2]
+			}
+		} END { print s + 0 }' "$npu_rx_file" 2>/dev/null)
+	fi
+	for iface in $(iw dev 2>/dev/null | awk '/Interface /{print $2}'); do
+		for stat in rx_dropped tx_dropped; do
+			wifi_drop=$(( ${wifi_drop:-0} + $(cat "/sys/class/net/$iface/statistics/$stat" 2>/dev/null || echo 0) ))
+		done
+	done
+
 	printf '{"pse_ports":[%s],"pse_used":%d,"pse_free":%d,' "$pse_ports" "$pse_used" "$pse_free"
 	printf '"gdm1":{"tx":%d,"tx_drop":%d,"rx":%d,"rx_drop":%d},' "$gdm1_tx" "$gdm1_txd" "$gdm1_rx" "$gdm1_rxd"
 	printf '"gdm2":{"tx":%d,"tx_drop":%d,"rx":%d,"rx_drop":%d},' "$gdm2_tx" "$gdm2_txd" "$gdm2_rx" "$gdm2_rxd"
 	printf '"gdm4":{"tx":%d,"tx_drop":%d,"rx":%d,"rx_drop":%d},' "$gdm4_tx" "$gdm4_txd" "$gdm4_rx" "$gdm4_rxd"
 	printf '"cdm1":{"tx":%d,"rx_cpu":%d,"rx_hwf":%d,"rx_cpu_drop":%d,"rx_hwf_drop":%d},' "$cdm1_tx" "$cdm1_rxcpu" "$cdm1_rxhwf" "$cdm1_rxcpud" "$cdm1_rxhwfd"
-	printf '"cdm2":{"tx":%d,"rx_cpu":%d,"rx_hwf":%d,"rx_cpu_drop":%d,"rx_hwf_drop":%d}}' "$cdm2_tx" "$cdm2_rxcpu" "$cdm2_rxhwf" "$cdm2_rxcpud" "$cdm2_rxhwfd"
+	printf '"cdm2":{"tx":%d,"rx_cpu":%d,"rx_hwf":%d,"rx_cpu_drop":%d,"rx_hwf_drop":%d},' "$cdm2_tx" "$cdm2_rxcpu" "$cdm2_rxhwf" "$cdm2_rxcpud" "$cdm2_rxhwfd"
+	printf '"wifi":{"npu_rx_active":%s,"drops":%d}}' "$npu_rx_active" "${wifi_drop:-0}"
 }
 
 case "$1" in

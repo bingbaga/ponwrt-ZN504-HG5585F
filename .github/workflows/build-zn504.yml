@@ -163,28 +163,24 @@ jobs:
           echo "release_tag=${TAG}" >> $GITHUB_OUTPUT
           echo "release_name=PonWrt HG5585F & ZN504XG-D 聚合增强固件 [Wi-Fi WED/NPU] (${TAG})" >> $GITHUB_OUTPUT
           cat << 'RN_EOF' > release_notes.md
-          ## 相比上一版 Wi-Fi NPU（v2026.12.01-1038-wifi-npu）的更新说明
+          ## 相比上一版（v2026.12.01-1703）的更新说明
 
           > [!NOTE]
-          > 自本版本起，AN7581 **WED v1 TX + MT7916 98K NPU RX** 双向硬件加速栈正式并入 `master` 主分支，统一仅发布正式版（不再双轨发布 `-wifi-npu` 预发布版）。
-          > 如需排障或 A/B 对比，均可通过 `/etc/modules.d/mt7915e` 免重刷调整 `npu_enable=0`、`npu_fast_flag=0` 或 `wed_red_enable=0`。
+          > 本版本保持 **WED v1 TX + MT7916 98K NPU RX（双核快路径）+ `honk-core`** 全开，仅包含实机压测验证过的运行时调优与 LuCI 显示修正。
+          > 如需排障或 A/B 对比，仍可通过 `/etc/modules.d/mt7915e` 免重刷调整 `npu_enable=0`、`npu_fast_flag=0` 或 `wed_red_enable=0`。
 
-          ### 1. 98K NPU 5GHz 双核流水线激活与 Cacheable RX 根修（新增 `mt76` 补丁 `135`）
-          - **激活 98K NPU Core 2 双核流水线**：在 98K NPU 初始化阶段下发 `WLAN_FUNC_SET_WAIT_FAST_FLAG=1`（由模块参数 `npu_fast_flag` 控制，默认 `1`，严格限定 `0/1`），启用此前空转的 5GHz 专用第二核（`npu_offload_5G_2`）、3200 槽 SRAM 流水线环及 BA 边缘帧放行逻辑，并在内核日志与 `npu_rx` debugfs 中增加 `fast_pipeline` 状态显示。
-          - **修复 Host RX Non-Cacheable DMA 带宽墙**：将 `mt7915/npu.c` 原 2 MiB `dma_alloc_coherent()` 接收缓冲（在非缓存一致 ARM64 平台绕过 L1/L2 Cache）替换为逐描述符独立 Cacheable `GFP_DMA32` 4KB 页，在 `mt7915_npu_poll()` 热路径按实际帧长执行 `dma_sync_single_for_cpu()` / `dma_sync_single_for_device()`，并将控制结构体分配改为 `kvzalloc()`/`kvfree()`。
+          ### 1. 修复 5GHz NPU RX 与 `mt76-tx` 撞核 CPU3（`/usr/libexec/ponwrt-net-tuning.sh`）
+          - 上一版将 5GHz `mt7915-npu-rx` 硬中断绑在 CPU3，与 `mt7916-cpu-affinity.sh` 固定在 CPU3 的 `mt76-tx` 发包线程争抢，导致路由器本机 5GHz 下载被压在约 `491 Mbps`。
+          - 重新排布为四核零冲突：`CPU0`（`mt7915e`/WED1 + 2.4G NPU RX + PON）、`CPU1`（`airoha_eth.0` + `airoha_eth.4`）、`CPU2`（5GHz NPU RX 独占）、`CPU3`（`mt76-tx` 独占）。
+          - 实测（5 流 iperf3，同位置）：路由器本机 5GHz 下载 `491` → `988~1046 Mbps`。
 
-          ### 2. 新增 WED WA RED 动态开关（新增 `mt76` 补丁 `136`）
-          - 为 `mt7915e` 增加模块参数 `wed_red_enable`（默认 `1`），支持在保持 WED 硬件发送加速开启的前提下免重刷切换 WA RED 拥塞丢包，用于排查和调优高并发下载时的重传表现。
+          ### 2. 仅为 `phy1-ap0` 开启 RPS/RFS
+          - 98K NPU 回送给系统处理的 5GHz 软转发包（去本机、代理接管等）由 CPU2 单核收包，改为对 `phy1-ap0` 设置 `rps_cpus=3`、`rps_flow_cnt=4096`，并将 `net.core.rps_sock_flow_entries` 设为 `4096`，分摊到 CPU0/CPU1；其余接口仍保持 `rps_cpus=0`，不影响 PPE/WED 硬件转发路径。
+          - 实测：路由器本机 5GHz 上传 `338` → `558 Mbps`。
 
-          ### 3. 恢复 `an7581.dtsi` 硬件转发 QDMA 预留缓冲（补齐 `qdma0-buf` / `qdma1-buf`）
-          - 恢复 `qdma0-buf` (`32 MiB @ 0x87000000`) 与 `qdma1-buf` (`16 MiB @ 0x89000000`)，使 HG5585F 与 ZN504XG-D 的 `QDMA0/QDMA1` HWF 硬件转发描述符从退化的 `2,048` 恢复至 `16,384`（扩大 8 倍），增强高并发突发流量吸收能力。
-
-          ### 4. 四核硬中断彻底解耦与运行时网络调优对齐
-          - **四核硬中断隔离**（`/usr/libexec/ponwrt-net-tuning.sh`）：消除原先 `airoha_eth.4` 与 5GHz `mt7915-npu-rx` 撞核 CPU2、`mt7915e` (WED1) 与 2.4G NPU 撞核 CPU0 的争抢，重新分配为 `CPU0`（2.4G NPU RX + PON）、`CPU1`（`airoha_eth.0` + `mt7915e`/WED1）、`CPU2`（`airoha_eth.4` 独占）、`CPU3`（5GHz NPU RX 独占）。
-          - **MT7916 线程分核与 RPS 收敛**：新增 `/usr/libexec/mt7916-cpu-affinity.sh`（配合启动与热插拔脚本）将 `mt76-tx` 与 6 路 `napi/phy0-0` 线程分核调度；关闭全接口软件 RPS（`rps_cpus=0`、`rps_sock_flow_entries=0`）避免跨核破坏 NPU/WED/PPE 缓存亲和性；恢复默认 `nf_conntrack_acct=1` 与 PPE `bind_rate` (`30 30`)，同时保持 `honk-ppe-gate.sh` 与 `honk` 透明代理共存兼容。
-
-          ### 5. 修复 `ttyd` 在 `libwebsockets 5.1.0` 下的运行崩溃
-          - 新增 `patches/ttyd-101-run-libuv-loop-directly-for-lws-5.1.patch`，修正 `ttyd` 与新版 `libwebsockets 5.1.0` 的 libuv 事件循环接入问题，恢复 Web 终端功能。
+          ### 3. 修正 LuCI「CDM4 / WDMA 丢包」误报（`luci-app-airoha-npu`）
+          - 98K NPU 运行时，未命中 PPE 硬件流表的 Wi-Fi 上行包由 NPU 直接交给系统，FE 同时在 PSE P7 (CDM4) 释放查表副本并累加 `0x1fb5013c`。该计数与 Wi-Fi 接口 `rx_packets` 一一对应，属于正常回送，并非丢包。
+          - 状态页改为将其显示为灰色的「NPU 回送」，真实丢包改为取自 `npu_rx` 的描述符错误/分配失败/短帧计数与 Wi-Fi 接口 `rx_dropped`/`tx_dropped`，仅在大于 0 时以红色「丢包」显示；NPU 未启用时保持原有 P7 丢包显示。
           RN_EOF
           sed -i 's/^          //' release_notes.md
 

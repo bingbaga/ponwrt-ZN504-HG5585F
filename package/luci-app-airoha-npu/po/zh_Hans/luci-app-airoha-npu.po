@@ -55,6 +55,15 @@ msgstr "已绑定"
 msgid "Drop %s"
 msgstr "丢包 %s"
 
+msgid "NPU to host %s"
+msgstr "NPU 回送 %s"
+
+msgid "Wi-Fi uplink packets not bound in PPE, delivered to the host by the NPU. Not packet loss."
+msgstr "未命中 PPE 硬件流表的 Wi-Fi 上行包（去本机、DNS、代理接管等），由 NPU 直接交给系统处理，属于正常回送，不是丢包。"
+
+msgid "NPU RX descriptor errors plus Wi-Fi interface drops"
+msgstr "NPU 接收描述符错误与 Wi-Fi 接口丢弃之和"
+
 msgid "TX"
 msgstr "发送 (TX)"
 
