@@ -151,29 +151,43 @@ jobs:
 
       - name: Generate release tag
         id: tag
-        if: github.event.inputs.upload_release != 'false'
+        if: github.ref == 'refs/heads/master' && github.event.inputs.upload_release != 'false'
         run: |
-          echo "release_tag=v$(date +'%Y.%m.%d-%H%M')" >> $GITHUB_OUTPUT
+          TS=$(date +'%Y.%m.%d-%H%M')
+          TAG="v${TS}"
+          echo "release_tag=${TAG}" >> $GITHUB_OUTPUT
+          echo "release_name=PonWrt HG5585F & ZN504XG-D 聚合增强固件 [Wi-Fi WED/NPU] (${TAG})" >> $GITHUB_OUTPUT
+          cat << 'RN_EOF' > release_notes.md
+          ## 相比上一版 Wi-Fi NPU（v2026.12.01-1038-wifi-npu）的更新说明
+
+          > [!NOTE]
+          > 自本版本起，AN7581 **WED v1 TX + MT7916 98K NPU RX** 双向硬件加速栈正式并入 `master` 主分支，统一仅发布正式版（不再双轨发布 `-wifi-npu` 预发布版）。
+          > 如需排障或 A/B 对比，均可通过 `/etc/modules.d/mt7915e` 免重刷调整 `npu_enable=0`、`npu_fast_flag=0` 或 `wed_red_enable=0`。
+
+          ### 1. 98K NPU 5GHz 双核流水线激活与 Cacheable RX 根修（新增 `mt76` 补丁 `135`）
+          - **激活 98K NPU Core 2 双核流水线**：在 98K NPU 初始化阶段下发 `WLAN_FUNC_SET_WAIT_FAST_FLAG=1`（由模块参数 `npu_fast_flag` 控制，默认 `1`，严格限定 `0/1`），启用此前空转的 5GHz 专用第二核（`npu_offload_5G_2`）、3200 槽 SRAM 流水线环及 BA 边缘帧放行逻辑，并在内核日志与 `npu_rx` debugfs 中增加 `fast_pipeline` 状态显示。
+          - **修复 Host RX Non-Cacheable DMA 带宽墙**：将 `mt7915/npu.c` 原 2 MiB `dma_alloc_coherent()` 接收缓冲（在非缓存一致 ARM64 平台绕过 L1/L2 Cache）替换为逐描述符独立 Cacheable `GFP_DMA32` 4KB 页，在 `mt7915_npu_poll()` 热路径按实际帧长执行 `dma_sync_single_for_cpu()` / `dma_sync_single_for_device()`，并将控制结构体分配改为 `kvzalloc()`/`kvfree()`。
+
+          ### 2. 新增 WED WA RED 动态开关（新增 `mt76` 补丁 `136`）
+          - 为 `mt7915e` 增加模块参数 `wed_red_enable`（默认 `1`），支持在保持 WED 硬件发送加速开启的前提下免重刷切换 WA RED 拥塞丢包，用于排查和调优高并发下载时的重传表现。
+
+          ### 3. 四核硬中断彻底解耦与运行时网络调优对齐
+          - **四核硬中断隔离**（`/usr/libexec/ponwrt-net-tuning.sh`）：消除原先 `airoha_eth.4` 与 5GHz `mt7915-npu-rx` 撞核 CPU2、`mt7915e` (WED1) 与 2.4G NPU 撞核 CPU0 的争抢，重新分配为 `CPU0`（2.4G NPU RX + PON）、`CPU1`（`airoha_eth.0` + `mt7915e`/WED1）、`CPU2`（`airoha_eth.4` 独占）、`CPU3`（5GHz NPU RX 独占）。
+          - **MT7916 线程分核与 RPS 收敛**：新增 `/usr/libexec/mt7916-cpu-affinity.sh`（配合启动与热插拔脚本）将 `mt76-tx` 与 6 路 `napi/phy0-0` 线程分核调度；关闭全接口软件 RPS（`rps_cpus=0`、`rps_sock_flow_entries=0`）避免跨核破坏 NPU/WED/PPE 缓存亲和性；恢复默认 `nf_conntrack_acct=1` 与 PPE `bind_rate` (`30 30`)，同时保持 `honk-ppe-gate.sh` 与 `honk` 透明代理共存兼容。
+
+          ### 4. 修复 `ttyd` 在 `libwebsockets 5.1.0` 下的运行崩溃
+          - 新增 `patches/ttyd-101-run-libuv-loop-directly-for-lws-5.1.patch`，修正 `ttyd` 与新版 `libwebsockets 5.1.0` 的 libuv 事件循环接入问题，恢复 Web 终端功能。
+          RN_EOF
+          sed -i 's/^          //' release_notes.md
 
       - name: Upload firmware to GitHub Release
         uses: softprops/action-gh-release@v2
-        if: github.event.inputs.upload_release != 'false'
+        if: github.ref == 'refs/heads/master' && github.event.inputs.upload_release != 'false'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tag_name: ${{ steps.tag.outputs.release_tag }}
-          name: PonWrt ZN504XG-D & HG5585F 聚合增强固件 (${{ steps.tag.outputs.release_tag }})
-          body: |
-            ## 相比上一版（v2026.11.22-1128）的功能变化
-
-            ### 1. 内核与底层修复
-            - **加固 AN7581 桥接硬件流卸载（`932`）**：改用 RCU 无锁 `dev_fill_forward_path()` 解析桥接从口，消除 `ASSERT_RTNL` 竞态隐患。
-            - **修复 NPU 邮箱门铃写序竞态（`995`）**：修正 `MBQ0_CTRL(3)` 与门铃 `CTRL(2)` 写序并补充 DMA 内存屏障，消除偶发 `-ETIMEDOUT`。
-            - **修复多机型构建 `DEVICE_DTS_EXTRA` 泄漏**：清理 `include/image.mk` 变量初始化与导出。
-
-            ### 2. 网络、内存与 Honk/PPE 协同优化
-            - **完整内置 Honk 运行框架与 LuCI 前端**：修正 `bpftool-minimal` 依赖包名使 `honk`、`/etc/init.d/honk`、`honk-install` 与 `luci-app-honk` 真实编入镜像，清除 `files/` 重复前端文件消除 `apk` 冲突，默认启用纯直连开源骨架（`bootstrap_resolver: 223.5.5.5:53`）并修复 `sb-honk` 与 `honk-core` 的命令/目录/DNS 对齐问题。
-            - **单一权威网络与内存调优**：整合原 4 份冲突 sysctl 与分散热插拔脚本，统一收敛为 `/etc/sysctl.d/99-ponwrt-optimized.conf` 与 `/usr/libexec/ponwrt-net-tuning.sh`（有线/PON 硬中断与 RPS 迁至 CPU1–3、无线免 RPS 保留 CPU0 亲和、`fq_codel + bbr`、`nf_conntrack_acct=0`、`vm.swappiness=60` 配合 `zram-swap (lzo-rle)`）。
-            - **新增 Honk eBPF 与硬件 PPE 精确共存门控**：正式合入 `firewall4` `offload_ft` 模板补丁与 `/usr/libexec/honk-ppe-gate.sh`，接入 `honk` 启停钩子仅放行直连标记流进硬件 PPE，同时将 `honk` cgroup 内存护栏放宽至 `128 MiB high / 160 MiB max`。
-            - **默认网络配置收敛与升级白名单净化**：默认关闭 `fullcone` 以提升与 `honk + flow_offloading_hw` 协同稳定性，无线默认启用 802.11k/v 漫游参数与降噪日志，收敛 `/etc/sysupgrade.conf` 仅保留用户配置与动态下载的核心二进制。
+          name: ${{ steps.tag.outputs.release_name }}
+          prerelease: false
+          body_path: release_notes.md
           files: output/*
