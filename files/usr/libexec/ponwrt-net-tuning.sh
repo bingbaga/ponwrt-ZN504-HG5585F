@@ -6,11 +6,18 @@ tune_netdev() {
     [ -n "$dev" ] && [ -d "/sys/class/net/$dev" ] || return 0
 
     case "$dev" in
-        eth0|pon0|lan1|lan2|lan3|lan4|phy0-ap0|phy1-ap0|pppoe-wan|dae0|pon0.*|br-iptv|tailscale0|br-lan)
-            # 对齐 Telegram 原版：关闭所有接口软件 RPS，避免跨核分发破坏 NPU/WED/PPE 缓存亲和性
+        eth0|pon0|lan1|lan2|lan3|lan4|phy0-ap0|pppoe-wan|dae0|pon0.*|br-iptv|tailscale0|br-lan)
+            # 其余接口保持关闭软件 RPS，避免跨核分发破坏 NPU/WED/PPE 缓存亲和性
             for q in /sys/class/net/"$dev"/queues/rx-*; do
                 [ -f "$q/rps_cpus" ] && echo "0" > "$q/rps_cpus" 2>/dev/null || true
                 [ -f "$q/rps_flow_cnt" ] && echo 0 > "$q/rps_flow_cnt" 2>/dev/null || true
+            done
+            ;;
+        phy1-ap0)
+            # 5GHz NPU RX 独占 CPU2，对未硬件卸载至本机/代理的软包启用 RPS/RFS 分摊至 CPU0/CPU1，释放单核瓶颈
+            for q in /sys/class/net/"$dev"/queues/rx-*; do
+                [ -f "$q/rps_cpus" ] && echo "3" > "$q/rps_cpus" 2>/dev/null || true
+                [ -f "$q/rps_flow_cnt" ] && echo 4096 > "$q/rps_flow_cnt" 2>/dev/null || true
             done
             ;;
     esac
@@ -35,14 +42,14 @@ tune_netdev() {
 }
 
 if [ "$1" = "netdev" ] && [ -n "$2" ]; then
-    sysctl -w net.core.rps_sock_flow_entries=0 >/dev/null 2>&1 || true
+    sysctl -w net.core.rps_sock_flow_entries=4096 >/dev/null 2>&1 || true
     tune_netdev "$2"
     exit 0
 fi
 
-# 1. 硬中断分核：四核隔离减少 WED/NPU/Ethernet 争抢
-#    CPU0: 2.4G NPU RX + PON; CPU1: eth.0 + mt7915e(WED1);
-#    CPU2: eth.4 独占;         CPU3: 5GHz NPU RX 独占
+# 1. 硬中断分核：四核零冲突排布，避免 5GHz NPU RX 与 mt76-tx 抢占 CPU3
+#    CPU0: mt7915e(WED1) + 2.4G NPU RX + PON; CPU1: airoha_eth.0 + airoha_eth.4;
+#    CPU2: 5GHz NPU RX 独占;                  CPU3: mt76-tx 独占 (mt7916-cpu-affinity.sh)
 pin_irq() {
     local irq_num
     irq_num=$(awk -v name="$1" '$NF == name { gsub(":", "", $1); print $1; exit }' /proc/interrupts)
@@ -50,8 +57,8 @@ pin_irq() {
         echo "$2" > "/proc/irq/$irq_num/smp_affinity_list" 2>/dev/null || true
 }
 pin_irq "airoha_eth.0" 1
-pin_irq "mt7915e" 1
-pin_irq "airoha_eth.4" 2
+pin_irq "airoha_eth.4" 1
+pin_irq "mt7915e" 0
 pin_irq "1fb64000.ethernet" 0
 pin_irq "airoha-xpon-phy" 0
 
@@ -60,7 +67,7 @@ for irq_num in $(awk '$NF == "mt7915-npu-rx" { gsub(":", "", $1); print $1 }' /p
     if [ "$npu_idx" -eq 0 ]; then
         [ -w "/proc/irq/$irq_num/smp_affinity_list" ] && echo 0 > "/proc/irq/$irq_num/smp_affinity_list" 2>/dev/null || true
     elif [ "$npu_idx" -eq 1 ]; then
-        [ -w "/proc/irq/$irq_num/smp_affinity_list" ] && echo 3 > "/proc/irq/$irq_num/smp_affinity_list" 2>/dev/null || true
+        [ -w "/proc/irq/$irq_num/smp_affinity_list" ] && echo 2 > "/proc/irq/$irq_num/smp_affinity_list" 2>/dev/null || true
     fi
     npu_idx=$((npu_idx + 1))
 done
@@ -70,7 +77,7 @@ done
 
 # 3. 加载统一 sysctl 并执行全部现存网卡参数调优
 sysctl -p /etc/sysctl.d/99-ponwrt-optimized.conf >/dev/null 2>&1 || true
-sysctl -w net.core.rps_sock_flow_entries=0 >/dev/null 2>&1 || true
+sysctl -w net.core.rps_sock_flow_entries=4096 >/dev/null 2>&1 || true
 for d in /sys/class/net/*; do
     tune_netdev "$(basename "$d")"
 done
