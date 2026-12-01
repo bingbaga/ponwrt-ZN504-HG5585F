@@ -8,7 +8,7 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=honk
 PKG_VERSION:=0.1.0_beta6
-PKG_RELEASE:=2
+PKG_RELEASE:=3
 
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
@@ -24,8 +24,8 @@ define Package/honk
   LICENSE:=GPL-3.0-only
   DEPENDS:=@(aarch64||x86_64) +kmod-veth +kmod-sched-core +kmod-sched-bpf \
            +kmod-nft-core +kmod-nft-queue +kmod-nfnetlink-queue \
-           +kmod-nf-conntrack +bpftool +ip-full +v2ray-geoip +v2ray-geosite \
-           +curl +tar +ca-bundle
+           +kmod-nf-conntrack +bpftool-minimal +ip-full +v2ray-geoip +v2ray-geosite \
+           +curl +ca-bundle
 endef
 
 define Package/honk/description

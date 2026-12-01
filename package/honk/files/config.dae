@@ -32,7 +32,7 @@ global {
     tcp_check_url: 'https://www.gstatic.com/generate_204'
     tcp_check_http_method: HEAD
     check_interval: 300s
-    bootstrap_resolver: '1.1.1.1:53'
+    bootstrap_resolver: '223.5.5.5:53'
     # Hold ambiguous LAN UDP first packets through NFQUEUE. Requires the
     # nfnetlink_queue and nft_queue kernel modules, which the package depends on.
     nfqueue_enable: true
