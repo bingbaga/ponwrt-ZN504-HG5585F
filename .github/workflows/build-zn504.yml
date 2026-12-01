@@ -171,11 +171,14 @@ jobs:
           ### 2. 新增 WED WA RED 动态开关（新增 `mt76` 补丁 `136`）
           - 为 `mt7915e` 增加模块参数 `wed_red_enable`（默认 `1`），支持在保持 WED 硬件发送加速开启的前提下免重刷切换 WA RED 拥塞丢包，用于排查和调优高并发下载时的重传表现。
 
-          ### 3. 四核硬中断彻底解耦与运行时网络调优对齐
+          ### 3. 恢复 `an7581.dtsi` 硬件转发 QDMA 预留缓冲（补齐 `qdma0-buf` / `qdma1-buf`）
+          - 恢复 `qdma0-buf` (`32 MiB @ 0x87000000`) 与 `qdma1-buf` (`16 MiB @ 0x89000000`)，使 HG5585F 与 ZN504XG-D 的 `QDMA0/QDMA1` HWF 硬件转发描述符从退化的 `2,048` 恢复至 `16,384`（扩大 8 倍），增强高并发突发流量吸收能力。
+
+          ### 4. 四核硬中断彻底解耦与运行时网络调优对齐
           - **四核硬中断隔离**（`/usr/libexec/ponwrt-net-tuning.sh`）：消除原先 `airoha_eth.4` 与 5GHz `mt7915-npu-rx` 撞核 CPU2、`mt7915e` (WED1) 与 2.4G NPU 撞核 CPU0 的争抢，重新分配为 `CPU0`（2.4G NPU RX + PON）、`CPU1`（`airoha_eth.0` + `mt7915e`/WED1）、`CPU2`（`airoha_eth.4` 独占）、`CPU3`（5GHz NPU RX 独占）。
           - **MT7916 线程分核与 RPS 收敛**：新增 `/usr/libexec/mt7916-cpu-affinity.sh`（配合启动与热插拔脚本）将 `mt76-tx` 与 6 路 `napi/phy0-0` 线程分核调度；关闭全接口软件 RPS（`rps_cpus=0`、`rps_sock_flow_entries=0`）避免跨核破坏 NPU/WED/PPE 缓存亲和性；恢复默认 `nf_conntrack_acct=1` 与 PPE `bind_rate` (`30 30`)，同时保持 `honk-ppe-gate.sh` 与 `honk` 透明代理共存兼容。
 
-          ### 4. 修复 `ttyd` 在 `libwebsockets 5.1.0` 下的运行崩溃
+          ### 5. 修复 `ttyd` 在 `libwebsockets 5.1.0` 下的运行崩溃
           - 新增 `patches/ttyd-101-run-libuv-loop-directly-for-lws-5.1.patch`，修正 `ttyd` 与新版 `libwebsockets 5.1.0` 的 libuv 事件循环接入问题，恢复 Web 终端功能。
           RN_EOF
           sed -i 's/^          //' release_notes.md
