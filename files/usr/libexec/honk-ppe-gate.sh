@@ -1,5 +1,5 @@
 #!/bin/sh
-# Honk (eBPF) 与 Airoha AN7581 硬件 PPE 共存精确门控脚本 (唯一 bind_rate 管理源)
+# Honk (eBPF) 与 Airoha AN7581 硬件 PPE 共存精确门控脚本（保持 PPE 默认 bind_rate）
 MODE="${1:-sync}"
 FLAG_FILE="/var/run/honk-ppe-gate"
 if [ "$MODE" = "sync" ]; then
@@ -13,9 +13,6 @@ if [ "$MODE" = "enable" ]; then
     touch "$FLAG_FILE"
 else
     rm -f "$FLAG_FILE"
-fi
-if [ -w /sys/kernel/debug/ppe/bind_rate ]; then
-    echo "10 10" > /sys/kernel/debug/ppe/bind_rate 2>/dev/null || true
 fi
 nft list chain inet fw4 offload_ft >/dev/null 2>&1 || exit 0
 if [ "$MODE" = "enable" ]; then

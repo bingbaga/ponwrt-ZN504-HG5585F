@@ -156,8 +156,9 @@ fi
 
 # 4. 代理与网络配置目录预置、赋予统一调优与门控脚本权限并清理旧冲突脚本残留
 mkdir -p /etc/honk
-rm -f /etc/hotplug.d/net/99-wifi-affinity /etc/hotplug.d/net/99-mt7916-cpu-affinity /etc/init.d/mt7916_affinity /etc/rc.d/S99mt7916_affinity /usr/sbin/pin-wifi-cpus.sh /etc/hotplug.d/net/98-pppoe-rps /etc/hotplug.d/net/99-multicast /etc/sysctl.d/98-bt-conntrack.conf /etc/sysctl.d/99-bt-ppe-tuning.conf /etc/sysctl.d/99-custom-net-optimization.conf /etc/sysctl.d/99-memory-optimized.conf 2>/dev/null || true
-chmod +x /usr/libexec/ponwrt-net-tuning.sh /usr/libexec/honk-ppe-gate.sh /etc/hotplug.d/net/98-ponwrt-net /etc/hotplug.d/iface/98-ponwrt-tuning 2>/dev/null || true
+rm -f /etc/hotplug.d/net/99-wifi-affinity /usr/sbin/pin-wifi-cpus.sh /etc/hotplug.d/net/98-pppoe-rps /etc/hotplug.d/net/99-multicast /etc/sysctl.d/98-bt-conntrack.conf /etc/sysctl.d/99-bt-ppe-tuning.conf /etc/sysctl.d/99-custom-net-optimization.conf /etc/sysctl.d/99-memory-optimized.conf /etc/sysctl.d/30-network-buffers.conf /etc/sysctl.d/20-airoha-memory.conf 2>/dev/null || true
+chmod +x /usr/libexec/mt7916-cpu-affinity.sh /etc/init.d/mt7916_affinity /etc/hotplug.d/net/99-mt7916-cpu-affinity /usr/libexec/ponwrt-net-tuning.sh /usr/libexec/honk-ppe-gate.sh /etc/hotplug.d/net/98-ponwrt-net /etc/hotplug.d/iface/98-ponwrt-tuning 2>/dev/null || true
+/etc/init.d/mt7916_affinity enable 2>/dev/null || true
 chmod +x /etc/hotplug.d/net/50-fw4-bridge-reload 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/90-ipv6-fix 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/95-iptv-m3u-ip 2>/dev/null || true
@@ -238,23 +239,6 @@ set firewall.wsd_ipv6_notrack.dest_port='3702'
 set firewall.wsd_ipv6_notrack.target='NOTRACK'
 commit firewall
 UCIEOF
-
-mkdir -p /etc/sysctl.d
-cat <<'SYSCTLEOF' > /etc/sysctl.d/30-network-buffers.conf
-net.core.rmem_max=4194304
-net.core.wmem_max=4194304
-net.ipv4.tcp_rmem=4096 87380 4194304
-net.ipv4.tcp_wmem=4096 65536 4194304
-net.core.netdev_max_backlog=10000
-net.core.netdev_budget=600
-net.core.dev_weight=128
-SYSCTLEOF
-sysctl -p /etc/sysctl.d/30-network-buffers.conf 2>/dev/null || true
-
-cat <<'SYSCTLEOF' > /etc/sysctl.d/20-airoha-memory.conf
-vm.percpu_pagelist_high_fraction=128
-SYSCTLEOF
-sysctl -p /etc/sysctl.d/20-airoha-memory.conf 2>/dev/null || true
 
 # 12. 预置中国标准时间 (Asia/Shanghai)、512KB 日志缓冲与启用本地 NTP Server (配合 ntp_redirect 消除黑洞)
 uci -q batch <<'UCIEOF'
