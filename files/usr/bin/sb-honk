@@ -133,16 +133,26 @@ switch_to_honk() {
     uci set firewall.@defaults[0].flow_offloading_hw='1' 2>/dev/null
     uci commit firewall 2>/dev/null
     /etc/init.d/firewall reload 2>/dev/null || /etc/init.d/firewall restart 2>/dev/null
-    apply_rps_tuning "d"
+    if [ -x /usr/libexec/ponwrt-net-tuning.sh ]; then
+        /usr/libexec/ponwrt-net-tuning.sh >/dev/null 2>&1 || true
+    else
+        apply_rps_tuning "d"
+    fi
     echo "  ${GREEN}✓ 硬件 PPE 芯片流分流加速已启用，全队列多核优化生效 (500M+ 满速且极低 CPU)${NC}"
 
-    echo "${CYAN}${BOLD}[3/5] 联动 Dnsmasq (重定向至 Honk 127.0.0.1#5353 根除 DNS 泄露与抢答投毒)...${NC}"
-    uci set dhcp.@dnsmasq[0].noresolv='1' 2>/dev/null
-    uci -q delete dhcp.@dnsmasq[0].server 2>/dev/null
-    uci add_list dhcp.@dnsmasq[0].server='127.0.0.1#5353' 2>/dev/null
-    uci commit dhcp 2>/dev/null
-    /etc/init.d/dnsmasq restart 2>/dev/null
-    echo "  ${GREEN}✓ Dnsmasq 上游已锁定为 127.0.0.1#5353 (零泄露保护生效)${NC}"
+    honk_dns_5353=0
+    if [ -f "/etc/honk/config.dae" ] && grep -qE '(^|[^0-9])5353([^0-9]|$)' /etc/honk/config.dae 2>/dev/null; then
+        honk_dns_5353=1
+        echo "${CYAN}${BOLD}[3/5] 联动 Dnsmasq (重定向至 Honk 127.0.0.1#5353 根除 DNS 泄露与抢答投毒)...${NC}"
+        uci set dhcp.@dnsmasq[0].noresolv='1' 2>/dev/null
+        uci -q delete dhcp.@dnsmasq[0].server 2>/dev/null
+        uci add_list dhcp.@dnsmasq[0].server='127.0.0.1#5353' 2>/dev/null
+        uci commit dhcp 2>/dev/null
+        /etc/init.d/dnsmasq restart 2>/dev/null
+        echo "  ${GREEN}✓ Dnsmasq 上游已锁定为 127.0.0.1#5353 (零泄露保护生效)${NC}"
+    else
+        echo "${CYAN}${BOLD}[3/5] 检查 Dnsmasq 上游 (当前 config.dae 未启用 5353 端口，保持系统默认 DNS)...${NC}"
+    fi
 
     echo "${CYAN}${BOLD}[4/5] 检查 eBPF 虚拟文件系统 (bpffs)...${NC}"
     if ! mount | grep -q "/sys/fs/bpf"; then
@@ -176,24 +186,37 @@ switch_to_honk() {
         fi
     fi
 
-    uci set honk.config.store='db' 2>/dev/null
+    honk_store="file"
+    if [ -f "/etc/honk/config.dae" ] && ! grep -Eq '^[[:space:]]*external_controller[[:space:]]*:' /etc/honk/config.dae 2>/dev/null; then
+        honk_store="db"
+    fi
+    uci set honk.config.store="$honk_store" 2>/dev/null
     uci commit honk 2>/dev/null
 
     if [ -x "/etc/init.d/honk" ]; then
         /etc/init.d/honk restart 2>/dev/null
     else
-        ( trap "" HUP; honk-core --config /etc/honk/config.dae --store db --data-dir /etc/honk/data --log-file /var/log/honk.log >/dev/null 2>&1 ) </dev/null &
+        if [ "$honk_store" = "db" ]; then
+            ( trap "" HUP; honk-core --config /etc/honk/config.dae --store db --data-dir /etc/honk/data --log-file /var/log/honk.log >/dev/null 2>&1 ) </dev/null &
+        else
+            ( trap "" HUP; honk-core --config /etc/honk/config.dae --store file --log-file /var/log/honk.log >/dev/null 2>&1 ) </dev/null &
+        fi
     fi
 
     sleep 1
-    honk_pid=$(pgrep -f "honk" 2>/dev/null | head -n 1)
+    honk_pid=$(pgrep -x honk-core 2>/dev/null | head -n 1)
+    [ -z "$honk_pid" ] && honk_pid=$(pidof honk-core 2>/dev/null | awk '{print $1}')
     if [ -n "$honk_pid" ]; then
         echo ""
         echo "${GREEN}${BOLD}🎉 成功切换至 Honk 内核！${NC}"
-        echo "  • 核心状态: 运行中 (PID: $honk_pid)"
-        echo "  • doona Web 仪表盘: ${CYAN}http://192.168.1.1:9092/ui/${NC}"
+        echo "  • 核心状态: 运行中 (PID: $honk_pid, store: $honk_store)"
+        echo "  • doona Web 仪表盘: ${CYAN}http://<路由器IP>:9527/ (以 config.dae native_api.listen 为准)${NC}"
         echo "  • 配置文件: /etc/honk/config.dae"
-        echo "  • DNS 解析: 127.0.0.1:5353 (DoH 零泄露)"
+        if [ "$honk_dns_5353" = "1" ]; then
+            echo "  • DNS 解析: 127.0.0.1:5353 (DoH 零泄露)"
+        else
+            echo "  • DNS 解析: 系统默认 (待 config.dae 配置 5353 后可切换至本机 DoH)"
+        fi
     else
         echo "  ${RED}✗ Honk 启动失败，请检查日志排查：sb-honk log honk${NC}"
     fi
@@ -484,6 +507,11 @@ install_singbox() {
 install_honk() {
     echo ""
     echo "${CYAN}${BOLD}>>> 正在下载并安装 Honk 官方最新静态二进制 (含 doona 面板)...${NC}"
+    if [ -x "/usr/bin/honk-install" ]; then
+        /usr/bin/honk-install
+        return $?
+    fi
+
     arch=$(uname -m)
     case "$arch" in
         aarch64|arm64) pkg_arch="aarch64" ;;
@@ -496,44 +524,55 @@ install_honk() {
     echo "  下载地址: $tar_url"
     
     mkdir -p /tmp/honk_install /etc/honk
-    if curl -fsSL -m 60 "$tar_url" -o /tmp/honk_install/honk.tar.gz; then
-        tar -xzf /tmp/honk_install/honk.tar.gz -C /tmp/honk_install/
-        cp -f /tmp/honk_install/honk-core-*/honk-core /usr/bin/honk
-        chmod +x /usr/bin/honk
+    if curl -fsSL -m 60 "$tar_url" -o /tmp/honk_install/honk.tar.gz && tar -xzf /tmp/honk_install/honk.tar.gz -C /tmp/honk_install/; then
+        core_bin=$(find /tmp/honk_install -name honk-core -type f | head -n 1)
+        if [ -z "$core_bin" ]; then
+            echo "${RED}错误：安装包中未找到 honk-core 可执行文件！${NC}"
+            rm -rf /tmp/honk_install
+            return 1
+        fi
+        cp -f "$core_bin" /usr/bin/honk-core
+        chmod +x /usr/bin/honk-core
+        ln -sf /usr/bin/honk-core /usr/bin/honk
         rm -rf /tmp/honk_install
         
-        # 补全 procd 服务
+        # 仅当固件未提供 /etc/init.d/honk 时补全兼容 procd 服务
         if [ ! -f "/etc/init.d/honk" ]; then
             cat > /etc/init.d/honk <<'EOF'
 #!/bin/sh /etc/rc.common
 USE_PROCD=1
-START=95
-STOP=10
-PROG="/usr/bin/honk"
+START=99
+STOP=01
+PROG="/usr/bin/honk-core"
 CONF="/etc/honk/config.dae"
 LOGFILE="/var/log/honk.log"
 
 start_service() {
     [ -f "$CONF" ] || return 1
+    [ -x "$PROG" ] || return 1
     mkdir -p /sys/fs/bpf
-    mount | grep -q "/sys/fs/bpf" || mount -t bpf bpffs /sys/fs/bpf 2>/dev/null
-    mkdir -p /var/log /var/lib/honk
+    grep -qs ' /sys/fs/bpf bpf ' /proc/mounts || mount -t bpf bpf /sys/fs/bpf 2>/dev/null
+    mkdir -p /var/log /etc/honk/data
     procd_open_instance "honk"
     procd_set_param command "$PROG" -c "$CONF" --log-file "$LOGFILE"
     procd_set_param respawn
     procd_set_param limits core="unlimited"
-    procd_set_param limits nofile="1000000 1000000"
+    procd_set_param limits nofile="65536 65536"
     procd_close_instance
 }
-stop_service() { killall -9 honk-core 2>/dev/null; killall -9 honk 2>/dev/null || true; }
+stop_service() { killall -9 honk-core 2>/dev/null || true; }
 reload_service() { "$PROG" reload 2>/dev/null || restart; }
 EOF
             chmod +x /etc/init.d/honk
         fi
-        
+
+        if [ ! -x "/usr/bin/honk-core" ]; then
+            echo "${RED}错误：/usr/bin/honk-core 安装后不可执行！${NC}"
+            return 1
+        fi
         echo ""
         echo "${GREEN}${BOLD}🎉 Honk 核心安装完成！${NC}"
-        /usr/bin/honk --help | head -n 3
+        /usr/bin/honk-core -v 2>/dev/null || /usr/bin/honk-core --help 2>/dev/null | head -n 3
     else
         echo "${RED}错误：下载 Honk 核心失败，请检查网络！${NC}"
         rm -rf /tmp/honk_install

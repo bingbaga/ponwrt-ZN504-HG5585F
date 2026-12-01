@@ -180,7 +180,7 @@ echo "log-facility=/dev/null" >> /etc/dnsmasq.conf
 
 # 9. 烽火 (FiberHome) PON 认证与代理配置跨版本升级自动保护机制
 SYSUPGRADE_CONF="/etc/sysupgrade.conf"
-for path in "/etc/config/pon" "/etc/fiberhome_pon_backup.uci" "/etc/fiberhome_pon_info.txt" "/usr/sbin/backup-fiberhome-pon.sh" "/usr/sbin/restore-fiberhome-pon.sh" "/etc/honk" "/etc/config/honk" "/etc/sysctl.d/99-ponwrt-optimized.conf" "/usr/libexec/ponwrt-net-tuning.sh" "/usr/libexec/honk-ppe-gate.sh" "/etc/nftables.d/30-sidestore.nft"; do
+for path in "/usr/bin/honk" "/usr/bin/honk-core" "/etc/honk" "/etc/config/honk" "/etc/config/pon" "/etc/fiberhome_pon_backup.uci" "/etc/fiberhome_pon_info.txt" "/etc/tailscale" "/etc/nftables.d/30-sidestore.nft"; do
     if ! grep -q "^$path" "$SYSUPGRADE_CONF" 2>/dev/null; then
         echo "$path" >> "$SYSUPGRADE_CONF"
     fi

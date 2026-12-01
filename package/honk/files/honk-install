@@ -27,14 +27,26 @@ for mirror in "https://ghfast.top/" "https://gh-proxy.com/" ""; do
 done
 
 if [ "$success" = "1" ] && tar -xzf "$TMP_DIR/honk.tar.gz" -C "$TMP_DIR/"; then
-    find "$TMP_DIR" -name honk-core -type f -exec cp -f {} /usr/bin/honk-core \;
+    core_bin=$(find "$TMP_DIR" -name honk-core -type f | head -n 1)
+    if [ -z "$core_bin" ]; then
+        echo "错误：安装包中未找到 honk-core 可执行文件。"
+        rm -rf "$TMP_DIR"
+        exit 1
+    fi
+    cp -f "$core_bin" /usr/bin/honk-core
     chmod +x /usr/bin/honk-core
     ln -sf /usr/bin/honk-core /usr/bin/honk
     rm -rf "$TMP_DIR"
+    if [ ! -x /usr/bin/honk-core ]; then
+        echo "错误：/usr/bin/honk-core 安装后不可执行。"
+        exit 1
+    fi
     echo "Honk 核心安装完成！"
     /usr/bin/honk-core -v 2>/dev/null || /usr/bin/honk-core -h 2>/dev/null | head -n 3
-    if [ -x /etc/init.d/honk ]; then
+    if [ -x /etc/init.d/honk ] && pidof honk-core >/dev/null 2>&1; then
         /etc/init.d/honk restart 2>/dev/null || true
+    else
+        echo "提示：可通过 LuCI（服务 -> Honk 透明代理）或执行 '/etc/init.d/honk start' 启动服务。"
     fi
 else
     echo "错误：下载失败，请检查网络连接。"

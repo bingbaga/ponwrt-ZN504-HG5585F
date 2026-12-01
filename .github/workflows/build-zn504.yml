@@ -174,8 +174,9 @@ jobs:
           - 集成原厂 98K MT7916 RX-only NPU 固件包（`airoha-en7581-mt7916-npu-firmware`）及 `mt76` 适配补丁（`130`–`134`），默认加载 `wed_enable=Y npu_enable=1`，支持 `npu_enable=0` 随时降级。
 
           ### 2. 同步包含同期 `master` 全部底层修复与运行时优化
+          - **完整内置 Honk 运行框架与 LuCI 前端**：修正 `bpftool-minimal` 依赖包名使 `honk`、`/etc/init.d/honk`、`honk-install` 与 `luci-app-honk` 真实编入镜像，清除 `files/` 重复前端文件消除 `apk` 冲突，默认启用纯直连开源骨架（`bootstrap_resolver: 223.5.5.5:53`）并修复 `sb-honk` 与 `honk-core` 的命令/目录/DNS 对齐问题。
           - **内核/构建修复**：无锁桥接流卸载（`932`）、NPU 邮箱门铃写序修复（`995`）、`DEVICE_DTS_EXTRA` 隔离修复。
-          - **网络与 Honk/PPE 共存优化**：统一 `99-ponwrt-optimized.conf` + `ponwrt-net-tuning.sh`（硬中断/RPS 分核、`fq_codel + bbr`、`zram lzo-rle`）、新增 `honk-ppe-gate.sh` 仅放行直连标记流进硬件 PPE、`honk` cgroup 放宽至 `128M/160M`、默认关闭 `fullcone` 并启用 802.11k/v 通用漫游参数。
+          - **网络与 Honk/PPE 共存优化**：统一 `99-ponwrt-optimized.conf` + `ponwrt-net-tuning.sh`（硬中断/RPS 分核、`fq_codel + bbr`、`zram lzo-rle`）、正式合入 `firewall4` `offload_ft` 门控补丁与 `honk-ppe-gate.sh` 仅放行直连标记流进硬件 PPE、`honk` cgroup 放宽至 `128M/160M`、默认关闭 `fullcone` 并启用 802.11k/v 通用漫游参数，收敛 `/etc/sysupgrade.conf`。
           RN_EOF
           else
             TAG="v${TS}"
@@ -191,9 +192,10 @@ jobs:
           - **修复多机型构建 `DEVICE_DTS_EXTRA` 泄漏**：清理 `include/image.mk` 变量初始化与导出。
 
           ### 2. 网络、内存与 Honk/PPE 协同优化
+          - **完整内置 Honk 运行框架与 LuCI 前端**：修正 `bpftool-minimal` 依赖包名使 `honk`、`/etc/init.d/honk`、`honk-install` 与 `luci-app-honk` 真实编入镜像，清除 `files/` 重复前端文件消除 `apk` 冲突，默认启用纯直连开源骨架（`bootstrap_resolver: 223.5.5.5:53`）并修复 `sb-honk` 与 `honk-core` 的命令/目录/DNS 对齐问题。
           - **单一权威网络与内存调优**：整合原 4 份冲突 sysctl 与分散热插拔脚本，统一收敛为 `/etc/sysctl.d/99-ponwrt-optimized.conf` 与 `/usr/libexec/ponwrt-net-tuning.sh`（有线/PON 硬中断与 RPS 迁至 CPU1–3、无线免 RPS 保留 CPU0 亲和、`fq_codel + bbr`、`nf_conntrack_acct=0`、`vm.swappiness=60` 配合 `zram-swap (lzo-rle)`）。
-          - **新增 Honk eBPF 与硬件 PPE 精确共存门控**：内置 `/usr/libexec/honk-ppe-gate.sh` 并接入 `firewall4` 与 `honk` 启停钩子，仅放行直连标记流进硬件 PPE，同时将 `honk` cgroup 内存护栏放宽至 `128 MiB high / 160 MiB max`。
-          - **默认网络配置收敛**：默认关闭 `fullcone` 以提升与 `honk + flow_offloading_hw` 协同稳定性，无线默认启用 802.11k/v 漫游参数与降噪日志，并将新调优脚本纳入 `/etc/sysupgrade.conf` 升级保护。
+          - **新增 Honk eBPF 与硬件 PPE 精确共存门控**：正式合入 `firewall4` `offload_ft` 模板补丁与 `/usr/libexec/honk-ppe-gate.sh`，接入 `honk` 启停钩子仅放行直连标记流进硬件 PPE，同时将 `honk` cgroup 内存护栏放宽至 `128 MiB high / 160 MiB max`。
+          - **默认网络配置收敛与升级白名单净化**：默认关闭 `fullcone` 以提升与 `honk + flow_offloading_hw` 协同稳定性，无线默认启用 802.11k/v 漫游参数与降噪日志，收敛 `/etc/sysupgrade.conf` 仅保留用户配置与动态下载的核心二进制。
           RN_EOF
           fi
           sed -i 's/^          //' release_notes.md
