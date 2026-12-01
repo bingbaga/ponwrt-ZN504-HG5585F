@@ -73,7 +73,16 @@ if [ -f "$TAILSCALE_MK" ] && ! grep -q "PKG_VERSION:=1.104.7" "$TAILSCALE_MK"; t
     rm -f ./tmp/.packageinfo ./tmp/.config-package.in 2>/dev/null || true
 fi
 
-# 7. 规避 Airoha 架构下非必要 feed 循环依赖 (如无用的 squeezelite 音频)
+# 7. 修复 ttyd 1.7.7 与 libwebsockets 5.1.0 外部 libuv 事件循环兼容问题（监听即退出）
+if [ -d "./feeds/packages/utils/ttyd" ] && [ -f "$TOP_DIR/patches/ttyd-101-run-libuv-loop-directly-for-lws-5.1.patch" ]; then
+    echo "--> Installing ttyd libwebsockets 5.1.0 event loop patch..."
+    mkdir -p ./feeds/packages/utils/ttyd/patches
+    cp -f "$TOP_DIR/patches/ttyd-101-run-libuv-loop-directly-for-lws-5.1.patch" \
+        ./feeds/packages/utils/ttyd/patches/101-run-libuv-loop-directly-for-lws-5.1.patch
+    ./scripts/feeds install -p packages -f ttyd || true
+fi
+
+# 8. 规避 Airoha 架构下非必要 feed 循环依赖 (如无用的 squeezelite 音频)
 if [ -L "./package/feeds/packages/squeezelite" ]; then
     rm -f "./package/feeds/packages/squeezelite"
 fi
