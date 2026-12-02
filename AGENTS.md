@@ -1,5 +1,32 @@
+# PonWrt test network
+
+- Before any PonWrt device access, flashing, network change, or performance
+  test, read [the lab topology](docs/ponwrt-lab-network.md). Verify the target
+  address, traffic source, and first hop for the current session.
+- The test device is PonWrt at `192.168.99.1` on its LAN.
+  `ponclient` at `192.168.8.44` is the dual-NIC test client and jump host.
+  Use its management address for access, and verify that its test traffic
+  goes through PonWrt. The RouterOS-facing PonWrt WAN is `192.168.199.100`.
+- Management reachability from the development host does not establish a
+  test through PonWrt. Confirm the actual route from the traffic generator
+  before interpreting throughput, NAT, Wi-Fi, or offload results.
+- Every firmware upgrade on the test device must retain its configuration.
+  Verify the target board, the image checksum, and compatibility with
+  `sysupgrade -T`. Export a configuration backup off the device before
+  flashing. In LuCI, leave **Keep settings** selected. From the CLI, use
+  `sysupgrade <image>` with its default settings-preserving behavior and
+  omit `-n`. Stop if the image requires a clean install, and verify the
+  intended configuration after reboot.
+
 # CCS firmware builds
 
+- Generate `.config` using the Actions workflow's merge of
+  `configs/an7581.config` and `configs/release.config`, followed by its kernel
+  BTF, KPROBES, and BPF_EVENTS settings. Apply the CT-only device selection,
+  Honk exclusion, and persistent ccache overrides after that merge. Verify
+  the resolved selection and firmware manifest include the Web server and
+  LuCI administration modules. Review optional packages against the requested
+  build scope before removing them.
 - Make source changes in the local checkout, verify them, commit the intended
   files, and push to the fork's `origin/master`. To incorporate upstream changes,
   fetch `wuziwei/ponwrt-ZN504-HG5585F` locally, integrate its `master`, and push

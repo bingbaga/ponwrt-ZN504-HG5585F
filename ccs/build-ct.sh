@@ -22,11 +22,13 @@ for feed in feeds/*/.git; do
     printf '%s %s\n' "${name##*/}" "$(git -C "$name" rev-parse HEAD)"
 done > "$output/feed-revisions"
 
-sed -E '/^CONFIG_PACKAGE_(honk|luci-app-honk|luci-i18n-honk-[^=]*|iwinfo)=/d' configs/release.config > .config
+# Match the Actions baseline before applying the CT-only build overrides.
+./scripts/kconfig.pl + configs/an7581.config configs/release.config |
+    sed -E '/^(# )?CONFIG_TARGET_(DEVICE_)?[^ =]*_DEVICE_/d; /^(# )?CONFIG_TARGET_DEVICE_PACKAGES_/d; /^(# )?CONFIG_(TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|CCACHE_DIR|PACKAGE_honk|PACKAGE_luci-app-honk|PACKAGE_luci-i18n-honk-[^ =]*|PACKAGE_iwinfo|KERNEL_DEBUG_INFO|KERNEL_DEBUG_INFO_REDUCED|KERNEL_DEBUG_INFO_BTF|KERNEL_DEBUG_INFO_BTF_MODULES|KERNEL_MODULE_ALLOW_BTF_MISMATCH|KERNEL_KPROBES|KERNEL_BPF_EVENTS)(=| is not set)/d' > .config
 printf '%s\n' \
     'CONFIG_TARGET_airoha=y' \
     'CONFIG_TARGET_airoha_an7581=y' \
-    'CONFIG_TARGET_airoha_an7581_DEVICE_fiberhome_hg5585f-ct=y' \
+    'CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_fiberhome_hg5585f-ct=y' \
     'CONFIG_TARGET_ROOTFS_SQUASHFS=y' \
     '# CONFIG_TARGET_ROOTFS_INITRAMFS is not set' \
     'CONFIG_DEVEL=y' \
@@ -36,8 +38,16 @@ printf '%s\n' \
     '# CONFIG_PACKAGE_luci-app-honk is not set' \
     '# CONFIG_PACKAGE_luci-i18n-honk-zh-cn is not set' \
     '# CONFIG_PACKAGE_iwinfo is not set' >> .config
+printf '%s\n' \
+    'CONFIG_KERNEL_DEBUG_INFO=y' \
+    '# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set' \
+    'CONFIG_KERNEL_DEBUG_INFO_BTF=y' \
+    'CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES=y' \
+    'CONFIG_KERNEL_MODULE_ALLOW_BTF_MISMATCH=y' \
+    'CONFIG_KERNEL_KPROBES=y' \
+    'CONFIG_KERNEL_BPF_EVENTS=y' >> .config
 make defconfig
-grep -Fx 'CONFIG_TARGET_airoha_an7581_DEVICE_fiberhome_hg5585f-ct=y' .config
+grep -Fx 'CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_fiberhome_hg5585f-ct=y' .config
 [[ $(grep -Ec '^CONFIG_TARGET_(DEVICE_)?[^=]*_DEVICE_[^=]*=y$' .config) == 1 ]]
 if grep -Eq '^CONFIG_PACKAGE_(honk|luci-app-honk|luci-i18n-honk-[^=]*)=[ym]$' .config; then
     exit 1
