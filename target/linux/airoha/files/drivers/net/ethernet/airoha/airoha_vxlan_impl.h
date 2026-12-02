@@ -7,6 +7,7 @@
 #include <net/neighbour.h>
 #include <net/switchdev.h>
 #include <net/vxlan.h>
+#include "airoha_vxlan_policy.h"
 
 static bool vxlan_encap;
 module_param(vxlan_encap, bool, 0400);
@@ -41,6 +42,7 @@ static int airoha_vxlan_write(void *ctx, unsigned int slot,
 		return -EIO;
 	for (i = 0; i < 4; i++)
 		airoha_fe_wr(v->ppe->eth, VXLAN_TABLE_DATA(i), data[i]);
+	/* Publish all four data registers before issuing the table request. */
 	wmb();
 	airoha_fe_wr(v->ppe->eth, VXLAN_TABLE_CTRL,
 		     (slot << 8) | (bank << 16) | 0x11);
@@ -292,8 +294,8 @@ static int airoha_vxlan_resolve(struct airoha_ppe *ppe, struct net_device *odev,
 		.nb.notifier_call = airoha_vxlan_fdb_collect, .mac = dmac,
 	};
 	struct switchdev_notifier_vxlan_fdb_info *remote;
-	int (*replay)(const struct net_device *, __be32,
-		      struct notifier_block *, struct netlink_ext_ack *);
+	int (*replay)(const struct net_device *dev, __be32 vni,
+		      struct notifier_block *nb, struct netlink_ext_ack *extack);
 	struct vxlan_config *cfg = &vxlan->cfg;
 	struct flowi4 fl4 = {};
 	struct neighbour *neigh;
@@ -418,20 +420,14 @@ static int airoha_vxlan_prepare(struct airoha_ppe *ppe, struct flow_rule *rule,
 	if (basic.mask->ip_proto != 0xff ||
 	    (basic.key->ip_proto != IPPROTO_TCP && basic.key->ip_proto != IPPROTO_UDP))
 		return -EOPNOTSUPP;
-	for (i = 0; i < FLOW_DISSECTOR_KEY_MAX; i++) {
-		if (!flow_rule_match_key(rule, i))
-			continue;
-		switch (i) {
-		case FLOW_DISSECTOR_KEY_META:
-		case FLOW_DISSECTOR_KEY_CONTROL:
-		case FLOW_DISSECTOR_KEY_BASIC:
-		case FLOW_DISSECTOR_KEY_IPV4_ADDRS:
-		case FLOW_DISSECTOR_KEY_PORTS:
-		case FLOW_DISSECTOR_KEY_TCP:
-			break;
-		default:
+	if (!airoha_vxlan_keys_supported(rule->match.dissector->used_keys))
+		return -EOPNOTSUPP;
+	if (flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_IP)) {
+		struct flow_match_ip ip;
+
+		flow_rule_match_ip(rule, &ip);
+		if (ip.key->tos || ip.mask->ttl)
 			return -EOPNOTSUPP;
-		}
 	}
 	flow_action_for_each(i, act, &rule->action) {
 		if (act->id == FLOW_ACTION_REDIRECT)

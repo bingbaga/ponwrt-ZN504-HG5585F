@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include "airoha_vxlan_format.h"
+#include "airoha_vxlan_policy.h"
 
 struct io {
  int calls, fail_at;
@@ -40,8 +41,20 @@ int main(void)
   0x402eec37, 0x11220000, 0xc0000201, 0xc6336402,
   0,0,0,0,0,0, 0x12345600, 0xc00012b5,
  };
+ /* Linux nf_flow_rule_match() emits KEY_IP even for DSCP 0. Rejecting it
+  * would leave every normal nftables flow in software. */
+ const u64 nft_keys = (1ULL << FLOW_DISSECTOR_KEY_META) |
+  (1ULL << FLOW_DISSECTOR_KEY_CONTROL) | (1ULL << FLOW_DISSECTOR_KEY_BASIC) |
+  (1ULL << FLOW_DISSECTOR_KEY_IPV4_ADDRS) | (1ULL << FLOW_DISSECTOR_KEY_PORTS) |
+  (1ULL << FLOW_DISSECTOR_KEY_IP);
  int i, slot;
  u32 foe[20] = {0};
+ assert(airoha_vxlan_keys_supported(nft_keys));
+ assert(airoha_vxlan_keys_supported(nft_keys | (1ULL << FLOW_DISSECTOR_KEY_TCP)));
+ assert(!airoha_vxlan_keys_supported(nft_keys | (1ULL << FLOW_DISSECTOR_KEY_ENC_KEYID)));
+ assert(!airoha_vxlan_keys_supported(nft_keys | (1ULL << FLOW_DISSECTOR_KEY_ENC_IPV4_ADDRS)));
+ assert(!airoha_vxlan_keys_supported(nft_keys | (1ULL << FLOW_DISSECTOR_KEY_VLAN)));
+ assert(!airoha_vxlan_keys_supported(nft_keys | (1ULL << FLOW_DISSECTOR_KEY_ETH_ADDRS)));
  foe[8] = 0x12345678; foe[10] = 0xabcdef80;
  assert(!airoha_vxlan_foe_encode(foe, 37));
  assert(foe[8] == 0xc0045678 && foe[10] == 0xabcdefe5);

@@ -46,6 +46,7 @@ compose=(docker compose --project-directory "$root" -f "$checkout/ccs/compose.ya
 set +e
 "${compose[@]}" run --rm --no-deps --entrypoint bash ponwrt-zn504-hg5585f -lc '
 set -euo pipefail
+export STAGING_DIR=/workspace/src/staging_dir/target-aarch64_cortex-a53_musl
 export CCACHE_DIR=/data/tmp/ponwrt-zn504-hg5585f/ccache
 export TMPDIR=/data/tmp/ponwrt-zn504-hg5585f/tmp
 cross=/workspace/src/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.4.0_musl/bin/aarch64-openwrt-linux-musl-
