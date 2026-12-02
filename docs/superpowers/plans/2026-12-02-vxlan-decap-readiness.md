@@ -99,3 +99,10 @@ Completed: native FE table protocol; action7 vs generic decap-bit distinction; Q
 Partially answered: original TX magic producer and full hardware execution order. The first is not a prerequisite for an explicitly constructed experiment; the second requires that experiment. Neither is described as a verified deployed path.
 
 Unanswered runtime gates: VNI/inner-key isolation, dynamic-slot action7 behavior, actual returned packet/checksum/ECN semantics and ordinary netdevice rule output. This plan's experiment is ready to implement; the production backend is not declared ready to enable.
+
+
+## Execution adjustment after source review (2026-12-02)
+
+The native descriptor marker/hash is itself an experimental unknown, so it cannot contain active returns. The baseline has no verified live FE/PSE/QDMA drain. The implemented first experiment therefore latches **all raw QDMA RX drops** before the candidate FOE commit, before GDM/PON dispatch, and keeps quarantine through teardown until hardware reset on reboot. A DUT-local collector saves bounded capture and reboots independently of Ethernet SSH. Only CPU output0 is accepted; native PPE1 recirculation output4 is refused until independent egress containment is demonstrated. Slot reuse is prohibited for the rest of the boot. This replaces Task3's former assumption that invalidation alone permits online recovery.
+
+Task1, passive Task2 and the CPU-directed subset of Task3 have host sanitizer coverage and passed narrow CCS Kbuild. Task3's hardware fault/teardown matrix remains to be exercised; tests of the pure state helper do not prove kernel concurrency or silicon completion. The first complete experimental image is built from2cecbd92c2, including review fixes; later commits add the standalone trial harness. Production Task5 remains conditional on Task4 evidence.
