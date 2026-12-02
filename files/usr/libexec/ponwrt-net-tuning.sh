@@ -98,4 +98,13 @@ if [ -d /sys/fs/cgroup/services/honk ]; then
     echo 167772160 > /sys/fs/cgroup/services/honk/memory.max 2>/dev/null || true
 fi
 tailscale set --accept-routes=false 2>/dev/null || true
+
+# 5. 注册 98K NPU P7 (CDM4) 监控与死锁自愈定时任务（每分钟巡检，零常驻开销）
+if [ -x /usr/libexec/npu-p7-watchdog.sh ]; then
+    mkdir -p /etc/crontabs
+    if ! grep -q '/usr/libexec/npu-p7-watchdog.sh' /etc/crontabs/root 2>/dev/null; then
+        echo '* * * * * /usr/libexec/npu-p7-watchdog.sh' >> /etc/crontabs/root
+        /etc/init.d/cron reload >/dev/null 2>&1 || /etc/init.d/cron restart >/dev/null 2>&1 || true
+    fi
+fi
 exit 0
