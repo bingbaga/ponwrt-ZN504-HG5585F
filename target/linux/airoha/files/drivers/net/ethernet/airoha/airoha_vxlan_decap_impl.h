@@ -320,6 +320,14 @@ static int airoha_vxlan_decap_start(struct airoha_vxlan *v, int ifindex,
  }
  if (err)
   goto stop;
+ hwe = airoha_ppe_foe_get_entry_locked(v->ppe, p->hash);
+ if (!hwe || p->state.epoch != v->epoch ||
+     FIELD_GET(AIROHA_FOE_IB1_BIND_STATE, hwe->ib1) != AIROHA_FOE_STATE_UNBIND ||
+     memcmp(&hwe->ipv4.orig_tuple, &entry.ipv4.orig_tuple,
+            sizeof(entry.ipv4.orig_tuple))) {
+  err = -ESTALE;
+  goto stop;
+ }
  entry.ib1 &= ~(AIROHA_FOE_IB1_BIND_STATE | AIROHA_FOE_IB1_BIND_TUNNEL_DECAP |
                 AIROHA_FOE_IB1_BIND_TTL);
  entry.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE, AIROHA_FOE_STATE_BIND);

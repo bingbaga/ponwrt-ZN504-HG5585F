@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Generate opt-in lab image inputs in the CCS build workspace only."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 
@@ -14,7 +15,7 @@ APPEND = '''
 };
 '''
 
-def apply(root):
+def apply(root, decap=False):
     root = Path(root).resolve()
     config = root / '.config'
     merged = subprocess.run(
@@ -26,7 +27,12 @@ def apply(root):
     if 'FiberHome HG5585F CT' not in original:
         raise ValueError('VXLAN lab profile is restricted to HG5585F CT')
     config.write_text(merged)
-    dts.write_text(original + APPEND)
+    append = APPEND
+    if decap:
+        append = append.replace('airoha_eth.vxlan_encap=1',
+                                'airoha_eth.vxlan_encap=1 airoha_eth.vxlan_decap_probe=1')
+    dts.write_text(original + append)
 
 if __name__ == '__main__':
-    apply(sys.argv[1] if len(sys.argv) > 1 else '.')
+    apply(sys.argv[1] if len(sys.argv) > 1 else '.',
+          decap=os.environ.get('VXLAN_DECAP_PROBE') == '1')

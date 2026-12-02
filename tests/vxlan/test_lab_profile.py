@@ -38,9 +38,14 @@ class LabProfile(unittest.TestCase):
             self.assertIn('CONFIG_PACKAGE_uhttpd=y', config)
             self.assertNotIn('CONFIG_CMDLINE_FORCE', config)
             self.assertIn('ubi.fm_autoconvert=1 airoha_eth.vxlan_encap=1', dts.read_text())
+            self.assertNotIn('vxlan_decap_probe=1', dts.read_text())
             first = dts.read_text()
             module.apply(tree)
             self.assertEqual(first, dts.read_text(), 'reapplying must not duplicate boot parameters')
+            module.apply(tree, decap=True)
+            self.assertIn('airoha_eth.vxlan_decap_probe=1', dts.read_text())
+            module.apply(tree)
+            self.assertNotIn('vxlan_decap_probe=1', dts.read_text())
 
 if __name__ == '__main__':
     unittest.main()

@@ -49,7 +49,7 @@ printf '%s\n' \
 if [[ ${VXLAN_LAB_TEST:-0} == 1 ]]; then
     python3 ccs/vxlan-lab-profile.py .
     cp target/linux/airoha/dts/an7581-fiberhome-hg5585f-ct.dts "$output/lab.dts"
-    printf '%s\n' 'VXLAN_LAB_TEST=1' > "$output/build-profile"
+    printf '%s\n' 'VXLAN_LAB_TEST=1' "VXLAN_DECAP_PROBE=${VXLAN_DECAP_PROBE:-0}" > "$output/build-profile"
 fi
 make defconfig
 if [[ ${VXLAN_LAB_TEST:-0} == 1 ]]; then
