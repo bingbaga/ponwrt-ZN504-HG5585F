@@ -17,7 +17,8 @@ MODULE_PARM_DESC(vxlan_encap, "Experimental AN7581 IPv4 VXLAN encapsulation (def
 enum airoha_vxlan_counter {
 	VXLAN_RULES, VXLAN_REJECT_RULE, VXLAN_REJECT_INGRESS, VXLAN_RETRY_RTNL,
 	VXLAN_REJECT_ROUTE, VXLAN_TEMPLATES, VXLAN_WRITE_ERRORS,
-	VXLAN_RX_MATCH, VXLAN_RX_REJECT, VXLAN_BIND_ERRORS, VXLAN_COUNTERS,
+	VXLAN_RX_MATCH, VXLAN_RX_REJECT, VXLAN_BIND_ERRORS,
+	VXLAN_NEIGH_EVENTS, VXLAN_NEIGH_FLUSHES, VXLAN_COUNTERS,
 };
 
 struct airoha_vxlan {
@@ -277,8 +278,45 @@ static int airoha_vxlan_neigh_event(struct notifier_block *nb,
 {
 	struct airoha_vxlan *v = container_of(nb, struct airoha_vxlan, neigh_nb);
 
-	if (event == NETEVENT_NEIGH_UPDATE || event == NETEVENT_REDIRECT)
+	struct airoha_vxlan_neigh_key key;
+	struct airoha_flow_table_entry *e;
+	struct neighbour *neigh = ptr;
+	bool valid, changed = false;
+
+	if (event == NETEVENT_REDIRECT) {
 		airoha_vxlan_changed(v);
+		return NOTIFY_DONE;
+	}
+	if (event != NETEVENT_NEIGH_UPDATE || neigh->tbl->family != AF_INET ||
+	    !net_eq(dev_net(neigh->dev), &init_net))
+		return NOTIFY_DONE;
+
+	/* Snapshot before taking ppe_lock; never invert neighbour/PPE locks. */
+	read_lock_bh(&neigh->lock);
+	key.ifindex = neigh->dev->ifindex;
+	memcpy(&key.addr, neigh->primary_key, sizeof(key.addr));
+	ether_addr_copy(key.mac, neigh->ha);
+	valid = !neigh->dead && (neigh->nud_state & NUD_VALID);
+	read_unlock_bh(&neigh->lock);
+
+	atomic64_inc(&v->counters[VXLAN_NEIGH_EVENTS]);
+	spin_lock_bh(&ppe_lock);
+	/* Even an event with no active dependency advances the admission epoch:
+	 * it can race a ticket between the RTNL snapshot and attach.
+	 */
+	v->epoch++;
+	list_for_each_entry(e, &v->flows, vxlan_node) {
+		if (airoha_vxlan_neigh_changed(&e->vxlan_neigh, e->vxlan_ifindex,
+					      e->vxlan_inner_mac, &key, valid)) {
+			changed = true;
+			break;
+		}
+	}
+	spin_unlock_bh(&ppe_lock);
+	if (changed) {
+		atomic64_inc(&v->counters[VXLAN_NEIGH_FLUSHES]);
+		airoha_vxlan_changed(v);
+	}
 	return NOTIFY_DONE;
 }
 
@@ -417,6 +455,12 @@ static int airoha_vxlan_resolve(struct airoha_ppe *ppe, struct net_device *odev,
 		encap.ttl = cfg->ttl;
 		err = airoha_vxlan_encode(&encap, ticket->words);
 		if (!err) {
+			ticket->neigh.ifindex = neigh->dev->ifindex;
+			memcpy(&ticket->neigh.addr, neigh->primary_key,
+			       sizeof(ticket->neigh.addr));
+			ether_addr_copy(ticket->neigh.mac, neigh->ha);
+			ticket->inner_ifindex = odev->ifindex;
+			ether_addr_copy(ticket->inner_mac, dmac);
 			ticket->dev = rt->dst.dev;
 			dev_hold(ticket->dev);
 		}
@@ -580,6 +624,9 @@ static int airoha_vxlan_attach(struct airoha_ppe *ppe,
 	}
 	e->vxlan_slot = slot;
 	e->vxlan_ingress = ticket->ingress;
+	e->vxlan_neigh = ticket->neigh;
+	e->vxlan_ifindex = ticket->inner_ifindex;
+	ether_addr_copy(e->vxlan_inner_mac, ticket->inner_mac);
 	atomic64_inc(&v->counters[VXLAN_TEMPLATES]);
 	list_add_tail(&e->vxlan_node, &v->flows);
 out:
@@ -612,6 +659,7 @@ static int airoha_vxlan_debug_show(struct seq_file *m, void *unused)
 		"rules", "reject_rule", "reject_ingress", "retry_rtnl",
 		"reject_route", "templates", "write_errors",
 		"rx_match", "rx_reject", "bind_errors",
+		"neigh_events", "neigh_flushes",
 	};
 	struct airoha_ppe *ppe = m->private;
 	struct airoha_vxlan *v = ppe->vxlan;

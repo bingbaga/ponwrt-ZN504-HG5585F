@@ -8,26 +8,30 @@ Decapsulation is deliberately not advertised without VNI-key validation.
 
 --- a/drivers/net/ethernet/airoha/airoha_eth.h
 +++ b/drivers/net/ethernet/airoha/airoha_eth.h
-@@ -16,6 +16,7 @@
+@@ -16,6 +16,8 @@
  #include <linux/reset.h>
  #include <linux/soc/airoha/airoha_offload.h>
  #include <net/dsa.h>
 +#include "airoha_vxlan_rx.h"
++#include "airoha_vxlan_neigh.h"
  
  #define AIROHA_MAX_NUM_GDM_PORTS	4
  #define AIROHA_MAX_NUM_GDM_DEVS		2
-@@ -577,6 +578,10 @@
+@@ -577,6 +579,13 @@
  	 */
  	struct airoha_gdm_dev *egress_dev;
  	struct list_head gc_node;
 +	struct list_head vxlan_node;
 +	struct airoha_vxlan_ingress vxlan_ingress;
++	struct airoha_vxlan_neigh_key vxlan_neigh;
++	int vxlan_ifindex;
++	u8 vxlan_inner_mac[ETH_ALEN];
 +	u8 vxlan_slot;
 +	bool vxlan_stale;
  
  	/* Must be last --ends in a flexible-array member. */
  	struct airoha_foe_entry data;
-@@ -740,6 +745,7 @@
+@@ -740,6 +749,7 @@
  
  	struct dentry *debugfs_dir;
  	bool hw_initialized;

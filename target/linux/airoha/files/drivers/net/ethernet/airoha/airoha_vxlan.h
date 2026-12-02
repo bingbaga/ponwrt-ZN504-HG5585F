@@ -4,9 +4,13 @@
 
 #include "airoha_vxlan_format.h"
 #include "airoha_vxlan_rx.h"
+#include "airoha_vxlan_neigh.h"
 
 struct airoha_vxlan_ticket {
 	struct net_device *dev;
+	struct airoha_vxlan_neigh_key neigh;
+	int inner_ifindex;
+	u8 inner_mac[ETH_ALEN];
 	u32 words[AIROHA_VXLAN_WORDS];
 	u32 epoch;
 	struct airoha_vxlan_ingress ingress;
