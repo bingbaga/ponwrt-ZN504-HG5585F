@@ -64,6 +64,9 @@ if grep -Eq '^CONFIG_PACKAGE_(honk|luci-app-honk|luci-i18n-honk-[^=]*)=[ym]$' .c
     exit 1
 fi
 cp .config "$output/resolved.config"
+if [[ ${VXLAN_REUSE_PREPARED:-0} == 1 ]]; then
+    bash ccs/reuse-vxlan-kernel.sh | tee "$output/kernel-reuse.log"
+fi
 make download -j"$jobs"
 make -j"$jobs" V=s
 

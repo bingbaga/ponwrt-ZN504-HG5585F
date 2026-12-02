@@ -23,7 +23,7 @@ cp "$kdir/$pdir/airoha_eth.h" "$kdir/$pdir/airoha_eth.c" \
     "$kdir/$pdir/airoha_ppe.c" "$stage/$pdir/"
 previous="$cache/tmp/vxlan-applied.patch"
 if [[ -f $previous ]]; then
-    patch --batch --fuzz=0 -R -p1 -d "$stage" -i "$previous"
+    python3 "$checkout/ccs/reverse-private-patch.py" "$stage" "$previous"
 fi
 patch --batch --fuzz=0 -p1 -d "$stage" -i "$input"
 # Only the private hook files are updated, after exact patching of a copy.
@@ -64,6 +64,8 @@ set -e
 printf '%s\n' "$status" > "$run/build.exit"
 if [[ $status == 0 ]]; then
     sha256sum "$kdir/$pdir/airoha_ppe.o" "$kdir/$pdir/built-in.a" > "$run/artifacts.sha256"
+    (cd "$kdir" && sha256sum "$pdir/airoha_eth.h" "$pdir/airoha_eth.c" \
+        "$pdir/airoha_ppe.c" .config) > "$cache/tmp/vxlan-prepared.sha256"
 fi
 printf 'VXLAN driver check: %s (exit %s)\n' "$run" "$status"
 exit "$status"
