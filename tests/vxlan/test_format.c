@@ -49,6 +49,13 @@ int main(void)
   (1ULL << FLOW_DISSECTOR_KEY_IP);
  int i, slot;
  u32 foe[20] = {0};
+ /* Linux udp_flow_src_port uses [min,max), and min>=max means DEFAULT. */
+ assert(airoha_vxlan_fixed_port(55000, 55001));
+ assert(!airoha_vxlan_fixed_port(55000, 55000));
+ assert(!airoha_vxlan_fixed_port(55000, 55002));
+ assert(!airoha_vxlan_fixed_port(1023, 1024));
+ assert(!airoha_vxlan_fixed_port(65535, 0));
+ assert(airoha_vxlan_fixed_port(65534, 65535));
  assert(airoha_vxlan_keys_supported(nft_keys));
  assert(airoha_vxlan_keys_supported(nft_keys | (1ULL << FLOW_DISSECTOR_KEY_TCP)));
  assert(!airoha_vxlan_keys_supported(nft_keys | (1ULL << FLOW_DISSECTOR_KEY_ENC_KEYID)));
@@ -104,5 +111,23 @@ int main(void)
  }
  memcpy(other, words, sizeof(words)); other[15] = 0xff000000;
  assert(airoha_vxlan_slot_get(&pool, other, write_bank, &io) == -28);
+ /* Every partially written bank must quarantine its index, not only bank 4. */
+ for (i = 1; i <= 5; i++) {
+  pool = (struct airoha_vxlan_pool){};
+  io = (struct io){.fail_at = i};
+  assert(airoha_vxlan_slot_get(&pool, words, write_bank, &io) == -110);
+  io.fail_at = 0;
+  assert(airoha_vxlan_slot_get(&pool, words, write_bank, &io) == 33);
+ }
+ /* Failure while clearing also forbids reuse even if the data looked zero. */
+ for (i = 1; i <= 5; i++) {
+  pool = (struct airoha_vxlan_pool){};
+  io = (struct io){};
+  assert(airoha_vxlan_slot_get(&pool, words, write_bank, &io) == 32);
+  io.fail_at = 5 + i;
+  assert(airoha_vxlan_slot_put(&pool, 32, true, write_bank, &io) == -110);
+  io.fail_at = 0;
+  assert(airoha_vxlan_slot_get(&pool, words, write_bank, &io) == 33);
+ }
  puts("VXLAN format, bank order, sharing, quarantine and exhaustion: PASS");
 }

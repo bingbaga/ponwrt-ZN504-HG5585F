@@ -87,7 +87,7 @@ static bool airoha_vxlan_rx_match(struct airoha_flow_table_entry *e,
 	if (!e->vxlan_slot)
 		return true;
 	if (rx_wlan || !skb->dev || skb->dev->ifindex != e->vxlan_ingress_ifindex ||
-	    skb->protocol != htons(ETH_P_IP) || skb_vlan_tag_present(skb))
+	    skb->protocol != htons(ETH_P_IP) || skb_vlan_tag_present(skb) || skb->mark)
 		return false;
 	iph = skb_header_pointer(skb, 0, sizeof(buffer), &buffer);
 	if (!iph || iph->version != 4 || iph->ihl != 5 ||
@@ -309,8 +309,8 @@ static int airoha_vxlan_resolve(struct airoha_ppe *ppe, struct net_device *odev,
 	    (cfg->flags & ~(VXLAN_F_UDP_ZERO_CSUM_TX | VXLAN_F_LOCALBYPASS)) ||
 	    !(cfg->flags & VXLAN_F_UDP_ZERO_CSUM_TX) ||
 	    cfg->tos || !cfg->ttl || cfg->df != VXLAN_DF_UNSET ||
-	    ntohs(cfg->dst_port) != 4789 || cfg->port_min < 1024 ||
-	    cfg->port_min != cfg->port_max)
+	    ntohs(cfg->dst_port) != 4789 ||
+	    !airoha_vxlan_fixed_port(cfg->port_min, cfg->port_max))
 		return -EOPNOTSUPP;
 
 	/* Resolve through the loaded module without linking built-in Ethernet to
@@ -515,7 +515,8 @@ static void airoha_vxlan_init(struct airoha_ppe *ppe)
 	struct airoha_vxlan *v;
 	int err;
 
-	if (!vxlan_encap || !airoha_is_7581(ppe->eth))
+	if (!vxlan_encap || !airoha_is_7581(ppe->eth) ||
+	    !IS_ENABLED(CONFIG_NET_SWITCHDEV))
 		return;
 	v = devm_kzalloc(ppe->eth->dev, sizeof(*v), GFP_KERNEL);
 	if (!v)

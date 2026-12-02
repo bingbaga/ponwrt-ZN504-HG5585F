@@ -12,7 +12,7 @@ Upstream updates can still invalidate a hook's context or driver API. Resolve th
 
 The initial route is physical Airoha ingress → routed IPv4 TCP/UDP → static VXLAN device → physical Airoha underlay egress. It uses the existing `nf_flow_table` redirect action rather than fabricating tunnel actions in netfilter. Only exact IPv4 address/port matches are accepted; bridge rules, encapsulated ingress, VLAN/PPPoE actions, PON, IPv6, tunnel metadata and replication are excluded. Use one address domain with unambiguous inner tuples; overlapping tenants are not supported.
 
-The VXLAN device must have an explicit IPv4 local and remote address, destination port 4789, a fixed source-port range (`min == max`, at least 1024), explicit TTL, TOS 0, `nolearning`, `noudpcsum`, and `df unset`. GBP/GPE, remote checksum extensions and metadata mode are rejected. FDB replay enumerates every remote for the selected MAC (or the all-zero fallback) and rejects replication or a remote that differs from the configured endpoint. Underlay routing must resolve directly to a running Airoha physical port with a valid neighbour and room for the 50-byte outer header. Initial RX binding also requires an untagged, unfragmented IPv4 TCP/UDP packet with TOS 0 and matching original tuple.
+The VXLAN device must have an explicit IPv4 local and remote address, destination port 4789, a fixed source-port range (`max == min + 1`, with min at least 1024; Linux uses the half-open interval `[min,max)`), explicit TTL, TOS 0, `nolearning`, `noudpcsum`, and `df unset`. GBP/GPE, remote checksum extensions and metadata mode are rejected. FDB replay enumerates every remote for the selected MAC (or the all-zero fallback) and rejects replication or a remote that differs from the configured endpoint. Underlay routing must resolve directly to a running Airoha physical port with a valid neighbour and room for the 50-byte outer header. Initial RX binding also requires an untagged, unfragmented IPv4 TCP/UDP packet with TOS 0 and matching original tuple.
 
 This profile does not establish correct behavior for ECN changes after binding, oversized packets, every IP-ID/fragmentation case, or ingress hash aliasing. Those are hardware acceptance gates, not capabilities inferred from passing host tests. The read-only boot switch is deliberately disabled by default while these remain unverified.
 
@@ -26,7 +26,7 @@ Example VXLAN profile (replace every address and interface with a verified test 
 
 ```sh
 ip link add vx-test type vxlan id 100 local 192.0.2.1 remote 192.0.2.2 \
-    dev wan dstport 4789 srcport 55000 55000 ttl 64 tos 0 \
+    dev wan dstport 4789 srcport 55000 55001 ttl 64 tos 0 \
     nolearning noudpcsum df unset
 ip link set vx-test mtu 1450 up
 ```
@@ -48,3 +48,7 @@ Netdevice, neighbour, FIB and VXLAN FDB changes synchronously block admission, u
 After committing and pushing locally, fast-forward the CCS checkout from the fork. Run `bash checkout/ccs/check-vxlan.sh` on CCS. It serializes with the normal build, validates the tracked patch against copies of the two prepared driver files, applies only that delta and the overlay headers, then invokes the existing toolchain through Compose for `drivers/net/ethernet/airoha/` with all available cores. It preserves toolchain, Kbuild objects, download/ccache and kernel preparation stamps. Logs, resolved configs, image ID and object hashes are recorded under `output/<revision>.vxlan-<UTC>/`. This check produces driver objects, not a flashable firmware. The final matching image/modules must still use the normal CCS build entry point.
 
 Hardware acceptance must correlate FE table readback, FOE state, captures on both underlay/overlay sides and bypassed CPU traffic. Test two VNIs with identical inner tuples, neighbour replacement, route/FDB movement, interface deletion, slot exhaustion, ECN/DF/MTU boundaries and software fallback. Do not enable decapsulation or label this implementation production-ready before those gates pass. Any subsequent lab upgrade must follow the existing topology and settings-preserving backup/sysupgrade constraints.
+
+## Verified development build
+
+The host regression suite passed with sanitizers. CCS compiled the Airoha directory on Linux 6.18.60 with GCC 14.4.0, 8 available CPUs and no CPU quota. Run `650c34b6a57d.vxlan-20261202T065429Z` exited 0 and rebuilt only `airoha_ppe.o` plus its archive. All four overlay headers passed checkpatch with zero errors/warnings. Later source changes require a new run; these checks establish compile/format correctness only.

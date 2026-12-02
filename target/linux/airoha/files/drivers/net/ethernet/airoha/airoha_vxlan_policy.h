@@ -17,4 +17,8 @@ static inline bool airoha_vxlan_keys_supported(u64 keys)
 
 	return !(keys & ~allowed);
 }
+static inline bool airoha_vxlan_fixed_port(u16 min, u16 max)
+{
+	return min >= 1024 && (u32)max == (u32)min + 1;
+}
 #endif
