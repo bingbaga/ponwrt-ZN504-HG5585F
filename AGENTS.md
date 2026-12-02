@@ -27,6 +27,29 @@
   the resolved selection and firmware manifest include the Web server and
   LuCI administration modules. Review optional packages against the requested
   build scope before removing them.
+- Follow the configuration order in `.github/workflows/build-zn504.yml`:
+  run `./scripts/kconfig.pl + configs/an7581.config configs/release.config`,
+  apply the requested device/package and kernel settings, then run
+  `make defconfig`. Building from `release.config` alone previously omitted
+  uhttpd and the LuCI status, network, and system modules. Check both the
+  resolved configuration and installed files in the image root filesystem.
+- For the CT-only multi-profile build, retain
+  `CONFIG_TARGET_MULTI_PROFILE=y` and `CONFIG_TARGET_PER_DEVICE_ROOTFS=y`,
+  and select only
+  `CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_fiberhome_hg5585f-ct=y`.
+  When clearing other device selections, match the explicit
+  `airoha_an7581_DEVICE_` prefix. A broader device-name expression previously
+  deleted `CONFIG_TARGET_PER_DEVICE_ROOTFS`, causing CT profile packages to
+  be built but omitted from the actual root filesystem.
+- HG5585F CT requires `kmod-phy-maxlinear` and its dependencies for the
+  GPY211C WAN PHY. Before publishing or flashing, check the CT manifest
+  and its device-specific root filesystem for
+  `/lib/modules/<kernel-version>/mxl-gpy.ko` and the
+  `/etc/modules.d/18-phy-maxlinear` autoload entry. A package entry in a
+  manifest alone did not detect the previous omission. After reboot,
+  confirm `lan1` binds the MaxLinear GPY211C driver, has carrier, and
+  installs the configured default route. Verify traffic from the LAN
+  client through PonWrt reaches the upstream gateway and an external host.
 - Make source changes in the local checkout, verify them, commit the intended
   files, and push to the fork's `origin/master`. To incorporate upstream changes,
   fetch `wuziwei/ponwrt-ZN504-HG5585F` locally, integrate its `master`, and push
