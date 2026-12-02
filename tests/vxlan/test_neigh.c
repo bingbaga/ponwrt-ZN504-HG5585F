@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+#define current get_current() /* Kernel task macro must not collide with helpers. */
 #include "airoha_vxlan_neigh.h"
 
 int main(void)
