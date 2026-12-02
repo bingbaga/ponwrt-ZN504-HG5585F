@@ -10,6 +10,7 @@ services:
       - ./checkout/ccs/build-ct.sh:/workspace/build-ct.sh:ro
       - /data/tmp/ponwrt-zn504-hg5585f:/data/tmp/ponwrt-zn504-hg5585f
     environment:
+      VXLAN_LAB_TEST: ${VXLAN_LAB_TEST:-0}
       FORCE: "1"
       FORCE_UNSAFE_CONFIGURE: "1"
       TMPDIR: /data/tmp/ponwrt-zn504-hg5585f/tmp

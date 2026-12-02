@@ -52,3 +52,9 @@ Hardware acceptance must correlate FE table readback, FOE state, captures on bot
 ## Verified development build
 
 The host regression suite passed with sanitizers. CCS compiled the Airoha directory on Linux 6.18.60 with GCC 14.4.0, 8 available CPUs and no CPU quota. Run `650c34b6a57d.vxlan-20261202T065429Z` exited 0 and rebuilt only `airoha_ppe.o` plus its archive. All four overlay headers passed checkpatch with zero errors/warnings. Later source changes require a new run; these checks establish compile/format correctness only.
+
+## Lab image and settings-preserving validation
+
+Run the normal CCS entry with `VXLAN_LAB_TEST=1 bash /data/app/ponwrt-zn504-hg5585f/checkout/ccs/run.sh` to merge the optional VXLAN fragment after the Actions baseline. This also generates a CT-only `chosen/bootargs-append` property in the build workspace, preserving the bootloader arguments and existing `ubi.fm_autoconvert=1` while adding `airoha_eth.vxlan_encap=1`. The canonical DTS and U-Boot environment are not edited. An ordinary run regenerates the stock workspace DTS from Git.
+
+The requested endpoint pair is PonWrt WAN `192.168.199.100` and the development host `192.168.8.20`, routed through RouterOS. Use VNI 237 with an isolated benchmark subnet such as `198.18.237.0/30`. Test traffic starts at `.44` on its `192.168.99.0/24` NIC via `192.168.99.1`; traffic between the VXLAN endpoints alone is a CPU termination test and cannot prove forwarding offload. Changes to routes, firewall and VXLAN links must be scoped to the test and reverted after capturing results. Verify original configuration hashes after the settings-preserving flash and before introducing these temporary test changes.

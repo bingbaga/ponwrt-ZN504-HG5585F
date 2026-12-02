@@ -46,7 +46,17 @@ printf '%s\n' \
     'CONFIG_KERNEL_MODULE_ALLOW_BTF_MISMATCH=y' \
     'CONFIG_KERNEL_KPROBES=y' \
     'CONFIG_KERNEL_BPF_EVENTS=y' >> .config
+if [[ ${VXLAN_LAB_TEST:-0} == 1 ]]; then
+    python3 ccs/vxlan-lab-profile.py .
+    cp target/linux/airoha/dts/an7581-fiberhome-hg5585f-ct.dts "$output/lab.dts"
+    printf '%s\n' 'VXLAN_LAB_TEST=1' > "$output/build-profile"
+fi
 make defconfig
+if [[ ${VXLAN_LAB_TEST:-0} == 1 ]]; then
+    for package in kmod-vxlan vxlan ip-full; do
+        grep -Fx "CONFIG_PACKAGE_$package=y" .config
+    done
+fi
 grep -Fx 'CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_fiberhome_hg5585f-ct=y' .config
 grep -Fx 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y' .config
 [[ $(grep -Ec '^CONFIG_TARGET_(DEVICE_)?airoha_an7581_DEVICE_[^=]*=y$' .config) == 1 ]]
@@ -71,6 +81,11 @@ manifest=${firmware%-squashfs-sysupgrade.itb}.manifest
 for package in uhttpd uhttpd-mod-ubus uhttpd-mod-ucode luci-mod-status luci-mod-network luci-mod-system kmod-phy-maxlinear; do
     grep -q "^$package " "$target/$manifest"
 done
+if [[ ${VXLAN_LAB_TEST:-0} == 1 ]]; then
+    for package in kmod-vxlan vxlan ip-full; do
+        grep -q "^$package " "$target/$manifest"
+    done
+fi
 rootfs_id=$(python3 -c '
 import hashlib, json, sys
 profile = json.load(open(sys.argv[1]))["profiles"]["fiberhome_hg5585f-ct"]
