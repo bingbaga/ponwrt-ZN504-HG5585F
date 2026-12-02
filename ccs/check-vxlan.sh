@@ -56,6 +56,7 @@ printf "CPUs: %s\n" "$(nproc)"
 cat /sys/fs/cgroup/cpu.max
 make -C /workspace/src/build_dir/target-aarch64_cortex-a53_musl/linux-airoha_an7581/linux-6.18.60 \
  ARCH=arm64 CROSS_COMPILE="$cross" \
+ PAHOLE=/workspace/src/staging_dir/host/bin/pahole KERNELRELEASE=6.18.60 \
  CC="/workspace/src/staging_dir/host/bin/ccache ${cross}gcc" \
  -j"$(nproc)" drivers/net/ethernet/airoha/
 ' 2>&1 | tee "$run/build.log"
