@@ -26,5 +26,13 @@ int main(void)
  c.pse_port=0;c.slot=1;assert(airoha_vxlan_decap_candidate_encode(&c,words,foe)==-EINVAL);
  c.slot=32;c.vni=0x1000000;assert(airoha_vxlan_decap_candidate_encode(&c,words,foe)==-EINVAL);
  c.vni=237;foe[0]=0x54000000;assert(airoha_vxlan_decap_candidate_encode(&c,words,foe)==-EOPNOTSUPP);
+ memcpy(orig,foe,sizeof(orig));
+ assert(airoha_vxlan_decap_foe_equal(orig,foe));
+ orig[0]^=0x7fff;assert(airoha_vxlan_decap_foe_equal(orig,foe));
+ orig[0]^=1U<<23;assert(!airoha_vxlan_decap_foe_equal(orig,foe));
+ memcpy(orig,foe,sizeof(orig));orig[0]^=1U<<24;
+ assert(!airoha_vxlan_decap_foe_equal(orig,foe));
+ memcpy(orig,foe,sizeof(orig));orig[8]^=1U<<29;
+ assert(!airoha_vxlan_decap_foe_equal(orig,foe));
  puts("VXLAN decap candidate wire fields, preserved key and physical-port rejection: PASS");
 }

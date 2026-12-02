@@ -2,6 +2,37 @@
 /* Included after the private PPE and VXLAN helpers. */
 #include <linux/uaccess.h>
 #include <linux/unaligned.h>
+
+/* Runs before GDM/PON dispatch and before scattered-frame assembly. During
+ * an armed experiment NO descriptor identity or packet bytes authorize RX.
+ * Capture raw DMA fragments and drop all of them until the hardware resets.
+ */
+bool airoha_vxlan_decap_dma(struct airoha_ppe *ppe, u32 msg0, u32 msg1,
+			  u32 msg2, const void *data, unsigned int len)
+{
+	struct airoha_vxlan *v = ppe->vxlan;
+	struct airoha_vxlan_decap_record rec = {};
+
+	if (!v || !READ_ONCE(v->probe.state.quarantine))
+		return false;
+	rec.msg[0] = msg0;
+	rec.msg[1] = msg1;
+	rec.msg[2] = msg2;
+	rec.len = len;
+	rec.captured = min_t(u32, len, sizeof(rec.bytes));
+	memcpy(rec.bytes, data, rec.captured);
+	spin_lock_bh(&ppe_lock);
+	rec.seq = ++v->probe.packets;
+	rec.epoch = v->epoch;
+	/* Keep the earliest fragments, including unrecognized action7 output. */
+	if (v->probe.records < VXLAN_DECAP_RECORDS)
+		v->probe.ring[v->probe.records++] = rec;
+	v->probe.dropped++;
+	if (v->probe.programmed && v->probe.budget && !--v->probe.budget)
+		mod_delayed_work(system_wq, &v->probe.watchdog, 0);
+	spin_unlock_bh(&ppe_lock);
+	return true;
+}
 bool airoha_vxlan_decap_receive(struct airoha_ppe *ppe, struct sk_buff *skb,
 				const struct airoha_vxlan_decap_frame *f)
 {
@@ -66,8 +97,8 @@ static int airoha_vxlan_decap_show(struct seq_file *m, void *unused)
 	spin_lock_bh(&ppe_lock);
 	memcpy(copy, &v->probe, sizeof(*copy));
 	spin_unlock_bh(&ppe_lock);
-	seq_printf(m, "mode %u isolated %u packets %llu records %u dropped %u error %d hash %x slot %u\n",
-		   copy->state.mode, copy->isolated, copy->packets, copy->records,
+	seq_printf(m, "mode %u isolated %u quarantine %u packets %llu records %u dropped %u error %d hash %x slot %u\n",
+		   copy->state.mode, copy->isolated, copy->state.quarantine, copy->packets, copy->records,
 		   copy->dropped, copy->last_error, copy->hash, copy->candidate.slot);
 	seq_puts(m, "template");
 	for (i = 0; i < 17; i++)
@@ -109,6 +140,8 @@ static int airoha_vxlan_decap_stop_locked(struct airoha_vxlan *v)
  int err = 0;
 
  lockdep_assert_held(&ppe_lock);
+ if (p->state.mode == VXLAN_DECAP_FAULT)
+  return -EIO;
  if (!p->isolated)
   return p->state.mode == VXLAN_DECAP_FAULT ? -EIO : 0;
  p->state.mode = VXLAN_DECAP_QUIESCING;
@@ -124,9 +157,11 @@ static int airoha_vxlan_decap_stop_locked(struct airoha_vxlan *v)
    safe = false;
    airoha_vxlan_fail_closed(v);
   }
+  /* Quarantine cannot be drained online; never reuse this slot this boot. */
+  v->pool.slots[p->candidate.slot - 32].poisoned = true;
  }
  p->programmed = false;
- p->isolated = false;
+ p->isolated = p->state.quarantine;
  if (p->dev) {
   dev_put(p->dev);
   p->dev = NULL;
@@ -175,7 +210,8 @@ static int airoha_vxlan_decap_isolate(struct airoha_vxlan *v)
 
  spin_lock_bh(&ppe_lock);
  if (!ppe->hw_initialized || v->stopping || v->fatal || v->controller_failed ||
-     v->probe.isolated || v->probe.state.mode != VXLAN_DECAP_OBSERVE ||
+     v->probe.isolated || v->probe.state.quarantine ||
+     v->probe.state.mode != VXLAN_DECAP_OBSERVE ||
      !list_empty(&v->flows) || atomic_read(&ppe->eth->flow_table.nelems)) {
   spin_unlock_bh(&ppe_lock);
   return -EBUSY;
@@ -243,7 +279,10 @@ static int airoha_vxlan_decap_start(struct airoha_vxlan *v, int ifindex,
  unsigned int i, bank;
  int err, slot;
 
- if ((port != 0 && port != 4) || vni > 0xffffff)
+ /* Native PPE1 recirculation requires independent egress containment.
+  * Only CPU0 output is allowed in the first stripping experiment.
+  */
+ if (port != 0 || vni > 0xffffff)
   return -EINVAL;
  /* RTNL is acquired by trylock because normal offload may use the inverse
   * order with trylock. A retry is preferable to blocking a netdev teardown.
@@ -257,7 +296,9 @@ static int airoha_vxlan_decap_start(struct airoha_vxlan *v, int ifindex,
   goto out_rtnl;
  }
  dev_hold(dev);
- rtnl_unlock();
+ /* Keep RTNL throughout isolation and publication: the device config/UP
+  * state cannot change between validation and the FOE commit.
+  */
  err = airoha_vxlan_decap_isolate(v);
  if (err)
   goto put_dev;
@@ -340,6 +381,8 @@ static int airoha_vxlan_decap_start(struct airoha_vxlan *v, int ifindex,
  entry.ipv4.data &= ~(AIROHA_FOE_CHANNEL | AIROHA_FOE_QID | AIROHA_FOE_SHAPER_ID);
  entry.ipv4.data |= FIELD_PREP(AIROHA_FOE_SHAPER_ID, 0x7f);
  memcpy(p->written_foe, &entry, sizeof(entry));
+ p->records = 0;
+ airoha_vxlan_decap_latch(&p->state);
  err = airoha_ppe_foe_commit_entry(v->ppe, &entry, p->hash, true);
  hwe = err ? NULL : airoha_ppe_foe_get_entry_locked(v->ppe, p->hash);
  if (!hwe) {
@@ -347,19 +390,20 @@ static int airoha_vxlan_decap_start(struct airoha_vxlan *v, int ifindex,
   goto stop;
  }
  memcpy(p->returned_foe, hwe, sizeof(*hwe));
- if (memcmp((u32 *)hwe + 1, (u32 *)&entry + 1, sizeof(entry) - 4) ||
-     FIELD_GET(AIROHA_FOE_IB1_BIND_STATE, hwe->ib1) != AIROHA_FOE_STATE_BIND) {
+ if (!airoha_vxlan_decap_foe_equal((u32 *)&entry, (u32 *)hwe)) {
   err = -EIO;
   goto stop;
  }
  p->state.mode = VXLAN_DECAP_CAPTURE;
  p->last_error = 0;
  spin_unlock_bh(&ppe_lock);
+ rtnl_unlock();
  return 0;
 stop:
  airoha_vxlan_decap_stop_locked(v);
  p->last_error = err;
  spin_unlock_bh(&ppe_lock);
+ rtnl_unlock();
  return err;
 abort:
  p->isolated = false;
@@ -367,6 +411,7 @@ abort:
  spin_unlock_bh(&ppe_lock);
 put_dev:
  dev_put(dev);
+ rtnl_unlock();
  return err;
 out_rtnl:
  rtnl_unlock();

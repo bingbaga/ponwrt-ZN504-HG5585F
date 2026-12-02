@@ -11,6 +11,7 @@ enum airoha_vxlan_decap_mode {
 struct airoha_vxlan_decap_state {
 	u32 epoch;
 	enum airoha_vxlan_decap_mode mode;
+	bool quarantine;
 };
 
 static inline bool
@@ -23,13 +24,27 @@ airoha_vxlan_decap_active(const struct airoha_vxlan_decap_state *s, u32 epoch)
 static inline int
 airoha_vxlan_decap_arm(struct airoha_vxlan_decap_state *s, u32 epoch, bool observed)
 {
-	if (s->mode != VXLAN_DECAP_OBSERVE)
+	if (s->mode != VXLAN_DECAP_OBSERVE || s->quarantine)
 		return -EBUSY;
 	if (!observed)
 		return -EAGAIN;
 	s->epoch = epoch;
 	s->mode = VXLAN_DECAP_ARMED;
 	return 0;
+}
+
+/* No live FE/PSE/QDMA drain is verified. All RX remains quarantined until
+ * hardware reset on reboot, including after successful FOE invalidation.
+ */
+static inline void airoha_vxlan_decap_latch(struct airoha_vxlan_decap_state *s)
+{
+	s->quarantine = true;
+}
+
+static inline bool
+airoha_vxlan_decap_drop_dma(const struct airoha_vxlan_decap_state *s)
+{
+	return s->quarantine;
 }
 
 static inline void

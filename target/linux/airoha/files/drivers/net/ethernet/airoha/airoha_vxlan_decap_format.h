@@ -8,6 +8,13 @@ struct airoha_vxlan_decap_candidate {
 	u8 slot, virtual_if, pse_port;
 };
 
+static inline bool
+airoha_vxlan_decap_foe_equal(const u32 expected[20], const u32 actual[20])
+{
+	return !((expected[0] ^ actual[0]) & ~0x7fffU) &&
+	       !memcmp(expected + 1, actual + 1, 19 * sizeof(u32));
+}
+
 /* Experimental action7 encoding reconstructed from the native host driver.
  * This is a candidate for measurement, not a production decap rule.
  */

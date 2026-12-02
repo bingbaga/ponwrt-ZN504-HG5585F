@@ -32,13 +32,15 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  
  	/* Must be last --ends in a flexible-array member. */
  	struct airoha_foe_entry data;
-@@ -740,8 +750,12 @@
+@@ -740,8 +750,14 @@
  
  	struct dentry *debugfs_dir;
  	bool hw_initialized;
 +	struct airoha_vxlan *vxlan;
  };
  
++bool airoha_vxlan_decap_dma(struct airoha_ppe *ppe, u32 msg0, u32 msg1,
++			  u32 msg2, const void *data, unsigned int len);
 +bool airoha_vxlan_decap_receive(struct airoha_ppe *ppe, struct sk_buff *skb,
 +				const struct airoha_vxlan_decap_frame *frame);
 +
@@ -255,3 +257,19 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  		err = airoha_ppe_offload_setup(eth);
  	if (!err)
  		err = airoha_ppe_flow_offload_cmd(eth, type_data);
+--- a/drivers/net/ethernet/airoha/airoha_eth.c
++++ b/drivers/net/ethernet/airoha/airoha_eth.c
+@@ -1000,6 +1000,13 @@
+ 		if (!len || data_len < len)
+ 			goto free_frag;
+ 
++		if (airoha_vxlan_decap_dma(eth->ppe,
++				le32_to_cpu(READ_ONCE(desc->msg0)),
++				le32_to_cpu(READ_ONCE(desc->msg1)),
++				le32_to_cpu(READ_ONCE(desc->msg2)), e->buf, len)) {
++			done++;
++			goto free_frag;
++		}
+ 		dev = airoha_qdma_get_gdm_dev(eth, desc);
+ 		if (IS_ERR(dev))
+ 			goto free_frag;
