@@ -18,3 +18,8 @@ cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=undefined,address -g \
  -Itests/vxlan/include -Itarget/linux/airoha/files/drivers/net/ethernet/airoha \
  tests/vxlan/test_neigh.c -o "$work/test-neigh"
 "$work/test-neigh"
+
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=undefined,address -g \
+ -Itests/vxlan/include -Itarget/linux/airoha/files/drivers/net/ethernet/airoha \
+ tests/vxlan/test_table.c -o "$work/test-table"
+"$work/test-table"

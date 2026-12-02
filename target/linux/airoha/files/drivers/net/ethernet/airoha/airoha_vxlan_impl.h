@@ -9,6 +9,7 @@
 #include <net/switchdev.h>
 #include <net/vxlan.h>
 #include "airoha_vxlan_policy.h"
+#include "airoha_vxlan_table.h"
 
 static bool vxlan_encap;
 module_param(vxlan_encap, bool, 0400);
@@ -18,7 +19,7 @@ enum airoha_vxlan_counter {
 	VXLAN_RULES, VXLAN_REJECT_RULE, VXLAN_REJECT_INGRESS, VXLAN_RETRY_RTNL,
 	VXLAN_REJECT_ROUTE, VXLAN_TEMPLATES, VXLAN_WRITE_ERRORS,
 	VXLAN_RX_MATCH, VXLAN_RX_REJECT, VXLAN_BIND_ERRORS,
-	VXLAN_NEIGH_EVENTS, VXLAN_NEIGH_FLUSHES, VXLAN_COUNTERS,
+	VXLAN_NEIGH_EVENTS, VXLAN_NEIGH_FLUSHES, VXLAN_READ_ERRORS, VXLAN_COUNTERS,
 };
 
 struct airoha_vxlan {
@@ -28,7 +29,7 @@ struct airoha_vxlan {
 	struct work_struct work;
 	struct notifier_block netdev_nb, neigh_nb, fib_nb, fdb_nb;
 	atomic64_t counters[VXLAN_COUNTERS];
-	u32 epoch;
+	u32 epoch, table_generation;
 	bool blocked, stopping, fatal, controller_failed;
 	bool netdev_registered, neigh_registered, fib_registered, fdb_registered;
 };
@@ -36,28 +37,66 @@ struct airoha_vxlan {
 /* Offsets are relative to FE at 0x1fb50000. Vendor fe_core.ko writes
  * bfb5208c,88,84,80 then bfb5207c and waits for bit 31 to become SET.
  */
-#define VXLAN_TABLE_CTRL 0x207c
-#define VXLAN_TABLE_DATA(i) (0x208c - (i) * 4)
+static u32 airoha_vxlan_table_rr(void *ctx, u32 reg)
+{
+	struct airoha_vxlan *v = ctx;
+
+	return airoha_fe_rr(v->ppe->eth, reg);
+}
+
+static void airoha_vxlan_table_wr(void *ctx, u32 reg, u32 value)
+{
+	struct airoha_vxlan *v = ctx;
+
+	airoha_fe_wr(v->ppe->eth, reg, value);
+}
+
+static int airoha_vxlan_table_wait(void *ctx)
+{
+	struct airoha_vxlan *v = ctx;
+	u32 val;
+
+	return read_poll_timeout_atomic(airoha_fe_rr, val, val & BIT(31),
+					10, 1000, false, v->ppe->eth,
+					VXLAN_TABLE_CTRL);
+}
+
+static int airoha_vxlan_table_read(struct airoha_vxlan *v, unsigned int slot,
+				 unsigned int bank, u32 data[4])
+{
+	const struct airoha_vxlan_table_io io = {
+		.ctx = v, .read = airoha_vxlan_table_rr,
+		.write = airoha_vxlan_table_wr, .wait_done = airoha_vxlan_table_wait,
+	};
+	int err;
+
+	lockdep_assert_held(&ppe_lock);
+	err = airoha_vxlan_table_bank_read(&io, &v->controller_failed,
+					 slot, bank, data);
+	if (err)
+		atomic64_inc(&v->counters[VXLAN_READ_ERRORS]);
+	return err;
+}
 
 static int airoha_vxlan_write(void *ctx, unsigned int slot,
 			    unsigned int bank, const u32 data[4])
 {
 	struct airoha_vxlan *v = ctx;
-	u32 val;
 	int i, err;
 
 	lockdep_assert_held(&ppe_lock);
+	if (slot >= 64 || bank > 4)
+		return -EINVAL;
 	if (v->controller_failed)
 		return -EIO;
+	v->table_generation++;
 	for (i = 0; i < 4; i++)
 		airoha_fe_wr(v->ppe->eth, VXLAN_TABLE_DATA(i), data[i]);
 	/* Publish all four data registers before issuing the table request. */
 	wmb();
 	airoha_fe_wr(v->ppe->eth, VXLAN_TABLE_CTRL,
 		     (slot << 8) | (bank << 16) | 0x11);
-	err = read_poll_timeout_atomic(airoha_fe_rr, val, val & BIT(31),
-				       10, 1000, false, v->ppe->eth,
-				       VXLAN_TABLE_CTRL);
+	err = airoha_vxlan_table_wait(v);
 	if (err) {
 		v->controller_failed = true;
 		atomic64_inc(&v->counters[VXLAN_WRITE_ERRORS]);
@@ -743,7 +782,7 @@ static int airoha_vxlan_debug_show(struct seq_file *m, void *unused)
 		"rules", "reject_rule", "reject_ingress", "retry_rtnl",
 		"reject_route", "templates", "write_errors",
 		"rx_match", "rx_reject", "bind_errors",
-		"neigh_events", "neigh_flushes",
+		"neigh_events", "neigh_flushes", "read_errors",
 	};
 	struct airoha_ppe *ppe = m->private;
 	struct airoha_vxlan *v = ppe->vxlan;
@@ -767,6 +806,47 @@ static int airoha_vxlan_debug_show(struct seq_file *m, void *unused)
 	return 0;
 }
 DEFINE_SHOW_ATTRIBUTE(airoha_vxlan_debug);
+
+static int airoha_vxlan_tables_show(struct seq_file *m, void *unused)
+{
+	struct airoha_ppe *ppe = m->private;
+	struct airoha_vxlan *v = ppe->vxlan;
+	u32 words[AIROHA_VXLAN_WORDS], data[4], epoch, generation;
+	unsigned int slot, bank, i;
+	int err;
+
+	if (!v)
+		return -ENODEV;
+	for (slot = 0; slot < 64; slot++) {
+		spin_lock_bh(&ppe_lock);
+		epoch = v->epoch;
+		generation = v->table_generation;
+		spin_unlock_bh(&ppe_lock);
+		for (bank = 0; bank < 5; bank++) {
+			spin_lock_bh(&ppe_lock);
+			err = v->stopping || v->epoch != epoch ||
+			      v->table_generation != generation ? -EAGAIN :
+				airoha_vxlan_table_read(v, slot, bank, data);
+			spin_unlock_bh(&ppe_lock);
+			if (err) {
+				seq_printf(m, "slot %u invalid error %d epoch %u\n",
+					   slot, err, epoch);
+				return 0;
+			}
+			if (bank == 4)
+				words[0] = data[3];
+			else
+				memcpy(words + 1 + bank * 4, data, sizeof(data));
+		}
+		seq_printf(m, "slot %u valid epoch %u", slot, epoch);
+		for (i = 0; i < AIROHA_VXLAN_WORDS; i++)
+			seq_printf(m, " %08x", words[i]);
+		seq_putc(m, '\n');
+		cond_resched();
+	}
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(airoha_vxlan_tables);
 
 static void airoha_vxlan_init(struct airoha_ppe *ppe)
 {
@@ -807,6 +887,8 @@ static void airoha_vxlan_init(struct airoha_ppe *ppe)
 	v->fdb_registered = true;
 	debugfs_create_file("vxlan", 0444, ppe->debugfs_dir, ppe,
 			    &airoha_vxlan_debug_fops);
+	debugfs_create_file("vxlan_tables", 0400, ppe->debugfs_dir, ppe,
+			    &airoha_vxlan_tables_fops);
 	schedule_work(&v->work);
 	dev_warn(ppe->eth->dev, "experimental IPv4 VXLAN encapsulation enabled; decapsulation stays in software\n");
 	return;

@@ -35,7 +35,7 @@ The chosen next implementation is the controlled experiment. Direct outer-key-to
 - Interface deletion, timeout, reset and slot reuse must revoke the FOE before releasing identity/template ownership.
 - A transformed packet cannot be called a successful software fallback when its original outer identity has already been lost.
 
-## Task1: Same-controller SRAM readback
+## Task 1: Same-controller SRAM readback
 
 **Files:** new overlay `airoha_vxlan_table.h`; adapt private table helpers in `airoha_vxlan_impl.h`; new `tests/vxlan/test_table.c`; extend `tests/vxlan/run.sh`.
 
@@ -47,7 +47,7 @@ The chosen next implementation is the controlled experiment. Direct outer-key-to
 - [ ] Share controller fault state with writes. A read timeout prohibits subsequent table commands until controlled recovery; do not guess whether the command completed. Preserve owned entries/slots until invalidation is confirmed.
 - [ ] Expose root-only read-only snapshots with explicit validity/error, never a public raw-write register interface. Copy bounded state under the lock and format seq output after unlocking.
 
-## Task2: Descriptor identity and passive capture
+## Task 2: Descriptor identity and passive capture
 
 **Files:** new overlay `airoha_vxlan_decap_rx.h`; private RX hook in992 at `airoha_qdma_rx_process()`; PPE-side state in a new decap implementation header; new `tests/vxlan/test_decap_rx.c`.
 
@@ -59,7 +59,7 @@ The chosen next implementation is the controlled experiment. Direct outer-key-to
 - [ ] Do not globally reinterpret0x7298 or borrow skb->cb. Passive mode records bounded raw words/header bytes and does not retarget a packet. Active owned experiment returns are captured and dropped.
 - [ ] Correlate with the current armed session, owned FOE index, interface reference and epoch. Treat absent/ambiguous provenance as insufficient to deliver to a tenant device. Record reasons separately from normal encapsulation counters.
 
-## Task3: Candidate encoder and finite ownership state machine
+## Task 3: Candidate encoder and finite ownership state machine
 
 **Files:** new overlay `airoha_vxlan_decap_format.h` and `airoha_vxlan_decap_impl.h`; `tests/vxlan/test_decap_format.c`, `tests/vxlan/test_decap_state.c`; minimal private hooks in992.
 
@@ -72,7 +72,7 @@ The chosen next implementation is the controlled experiment. Direct outer-key-to
 - [ ] Snapshot/read back all written banks before BIND. Failures at every bank, commit, timeout or teardown must keep the slot quarantined; no successful status on partial completion.
 - [ ] Implement bounded lifetime/packet count and a watchdog, with teardown registered before arming. Stop traffic first, invalidate owned FOE, confirm invalidation, then clear the template and release references. If invalidation cannot be confirmed, use existing fail-closed PPE handling.
 
-## Task4: CCS build and isolated silicon measurement
+## Task 4: CCS build and isolated silicon measurement
 
 **Files:** reproducible lab harness under `scripts/` with explicit tuple/session arguments and bounded duration; raw artifacts under `output/<run>/`; update the assessment with observations.
 
@@ -83,7 +83,7 @@ The chosen next implementation is the controlled experiment. Direct outer-key-to
 - [ ] First establish action7's actual byte delta and frame layout, marker/interface/hash, number of passes, and suitability of a dynamic slot. Detect a loop or unrelated drop immediately; no throughput/soak test before these facts are known.
 - [ ] Disable the candidate, repeat the valid fixture through stock Linux VXLAN, and confirm software delivery plus zero experimental bindings. After reboot/teardown verify settings, Web, MaxLinear WAN carrier/default route and LAN-to-upstream traffic.
 
-## Task5: Conditional production backend
+## Task 5: Conditional production backend
 
 This task is deliberately conditional: its exact matcher cannot be chosen until Task4 reports what the silicon retains or validates. A failed isolation gate is a legitimate unsupported-hardware result, not permission to weaken admission.
 
