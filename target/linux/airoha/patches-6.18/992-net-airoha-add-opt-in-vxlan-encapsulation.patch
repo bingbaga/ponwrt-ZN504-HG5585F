@@ -18,7 +18,7 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  
  #define AIROHA_MAX_NUM_GDM_PORTS	4
  #define AIROHA_MAX_NUM_GDM_DEVS		2
-@@ -577,6 +579,13 @@
+@@ -577,6 +580,13 @@
  	 */
  	struct airoha_gdm_dev *egress_dev;
  	struct list_head gc_node;
@@ -32,7 +32,7 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  
  	/* Must be last --ends in a flexible-array member. */
  	struct airoha_foe_entry data;
-@@ -740,6 +749,10 @@
+@@ -740,8 +750,12 @@
  
  	struct dentry *debugfs_dir;
  	bool hw_initialized;
@@ -43,6 +43,8 @@ Decapsulation is deliberately not advertised without VNI-key validation.
 +				const struct airoha_vxlan_decap_frame *frame);
 +
  struct airoha_eth_soc_data {
+ 	u16 version;
+ 	const char * const *xsi_rsts_names;
 --- a/drivers/net/ethernet/airoha/airoha_ppe.c
 +++ b/drivers/net/ethernet/airoha/airoha_ppe.c
 @@ -17,6 +17,7 @@
