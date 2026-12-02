@@ -19,6 +19,7 @@ mkdir -p "$out"
 recovery() {
  trap - EXIT HUP INT TERM
  cat "$probe" > "$out/final.txt" 2>&1 || true
+ [ ! -r /sys/kernel/tracing/trace ] || cat /sys/kernel/tracing/trace > "$out/trace.txt"
  dmesg | tail -100 > "$out/dmesg-tail.txt" || true
  sync
  reboot

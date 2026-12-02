@@ -100,6 +100,9 @@ static int airoha_vxlan_decap_show(struct seq_file *m, void *unused)
 	seq_printf(m, "mode %u isolated %u quarantine %u packets %llu records %u dropped %u error %d hash %x slot %u\n",
 		   copy->state.mode, copy->isolated, copy->state.quarantine, copy->packets, copy->records,
 		   copy->dropped, copy->last_error, copy->hash, copy->candidate.slot);
+	seq_printf(m, "stage %u software_flows %u busy_hash %x initialized %u epoch %u\n",
+		   copy->stage, copy->software_flows, copy->busy_hash,
+		   READ_ONCE(ppe->hw_initialized), READ_ONCE(v->epoch));
 	seq_puts(m, "template");
 	for (i = 0; i < 17; i++)
 		seq_printf(m, " %08x", copy->words[i]);
@@ -209,6 +212,8 @@ static int airoha_vxlan_decap_isolate(struct airoha_vxlan *v)
  int err = 0;
 
  spin_lock_bh(&ppe_lock);
+ v->probe.stage = 2;
+ v->probe.software_flows = atomic_read(&ppe->eth->flow_table.nelems);
  if (!ppe->hw_initialized || v->stopping || v->fatal || v->controller_failed ||
      v->probe.isolated || v->probe.state.quarantine ||
      v->probe.state.mode != VXLAN_DECAP_OBSERVE ||
@@ -227,6 +232,8 @@ static int airoha_vxlan_decap_isolate(struct airoha_vxlan *v)
    err = -EIO;
   else if (FIELD_GET(AIROHA_FOE_IB1_BIND_STATE, hwe->ib1) == AIROHA_FOE_STATE_BIND)
    err = -EBUSY;
+  if (err)
+   v->probe.busy_hash = i;
   spin_unlock_bh(&ppe_lock);
   if (err)
    break;
@@ -237,6 +244,8 @@ static int airoha_vxlan_decap_isolate(struct airoha_vxlan *v)
   v->probe.isolated = false;
   spin_unlock_bh(&ppe_lock);
  }
+ if (!err)
+  v->probe.stage = 3;
  return err;
 }
 
@@ -278,6 +287,8 @@ static int airoha_vxlan_decap_start(struct airoha_vxlan *v, int ifindex,
  u32 data[4], observed_hash = ~0U;
  unsigned int i, bank;
  int err, slot;
+
+ p->stage = 1;
 
  /* Native PPE1 recirculation requires independent egress containment.
   * Only CPU0 output is allowed in the first stripping experiment.
@@ -336,6 +347,7 @@ static int airoha_vxlan_decap_start(struct airoha_vxlan *v, int ifindex,
   goto abort;
  }
  c.slot = slot;
+ p->stage = 4;
  err = airoha_vxlan_decap_candidate_encode(&c, p->words, (u32 *)&entry);
  if (err)
   goto abort;
@@ -382,6 +394,7 @@ static int airoha_vxlan_decap_start(struct airoha_vxlan *v, int ifindex,
  entry.ipv4.data |= FIELD_PREP(AIROHA_FOE_SHAPER_ID, 0x7f);
  memcpy(p->written_foe, &entry, sizeof(entry));
  p->records = 0;
+ p->stage = 5;
  airoha_vxlan_decap_latch(&p->state);
  err = airoha_ppe_foe_commit_entry(v->ppe, &entry, p->hash, true);
  hwe = err ? NULL : airoha_ppe_foe_get_entry_locked(v->ppe, p->hash);
@@ -395,6 +408,7 @@ static int airoha_vxlan_decap_start(struct airoha_vxlan *v, int ifindex,
   goto stop;
  }
  p->state.mode = VXLAN_DECAP_CAPTURE;
+ p->stage = 6;
  p->last_error = 0;
  spin_unlock_bh(&ppe_lock);
  rtnl_unlock();
@@ -452,6 +466,8 @@ static ssize_t airoha_vxlan_decap_write(struct file *file, const char __user *bu
   err = airoha_vxlan_decap_start(v, ifindex, src, dst, vni, port);
  }
  mutex_unlock(&flow_offload_mutex);
+ if (err)
+  WRITE_ONCE(v->probe.last_error, err);
  return err ? err : len;
 }
 

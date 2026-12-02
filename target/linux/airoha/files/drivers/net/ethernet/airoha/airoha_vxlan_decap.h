@@ -25,6 +25,7 @@ struct airoha_vxlan_decap_probe {
 	struct net_device *dev;
 	u32 words[17], written_foe[20], returned_foe[20];
 	u32 hash, budget, dropped;
+	u32 stage, software_flows, busy_hash;
 	int last_error;
 	bool isolated, programmed;
 };
