@@ -24,7 +24,7 @@ done > "$output/feed-revisions"
 
 # Match the Actions baseline before applying the CT-only build overrides.
 ./scripts/kconfig.pl + configs/an7581.config configs/release.config |
-    sed -E '/^(# )?CONFIG_TARGET_(DEVICE_)?[^ =]*_DEVICE_/d; /^(# )?CONFIG_TARGET_DEVICE_PACKAGES_/d; /^(# )?CONFIG_(TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|CCACHE_DIR|PACKAGE_honk|PACKAGE_luci-app-honk|PACKAGE_luci-i18n-honk-[^ =]*|PACKAGE_iwinfo|KERNEL_DEBUG_INFO|KERNEL_DEBUG_INFO_REDUCED|KERNEL_DEBUG_INFO_BTF|KERNEL_DEBUG_INFO_BTF_MODULES|KERNEL_MODULE_ALLOW_BTF_MISMATCH|KERNEL_KPROBES|KERNEL_BPF_EVENTS)(=| is not set)/d' > .config
+    sed -E '/^(# )?CONFIG_TARGET_(DEVICE_)?airoha_an7581_DEVICE_/d; /^(# )?CONFIG_TARGET_DEVICE_PACKAGES_/d; /^(# )?CONFIG_(TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|CCACHE_DIR|PACKAGE_honk|PACKAGE_luci-app-honk|PACKAGE_luci-i18n-honk-[^ =]*|PACKAGE_iwinfo|KERNEL_DEBUG_INFO|KERNEL_DEBUG_INFO_REDUCED|KERNEL_DEBUG_INFO_BTF|KERNEL_DEBUG_INFO_BTF_MODULES|KERNEL_MODULE_ALLOW_BTF_MISMATCH|KERNEL_KPROBES|KERNEL_BPF_EVENTS)(=| is not set)/d' > .config
 printf '%s\n' \
     'CONFIG_TARGET_airoha=y' \
     'CONFIG_TARGET_airoha_an7581=y' \
@@ -48,7 +48,8 @@ printf '%s\n' \
     'CONFIG_KERNEL_BPF_EVENTS=y' >> .config
 make defconfig
 grep -Fx 'CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_fiberhome_hg5585f-ct=y' .config
-[[ $(grep -Ec '^CONFIG_TARGET_(DEVICE_)?[^=]*_DEVICE_[^=]*=y$' .config) == 1 ]]
+grep -Fx 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y' .config
+[[ $(grep -Ec '^CONFIG_TARGET_(DEVICE_)?airoha_an7581_DEVICE_[^=]*=y$' .config) == 1 ]]
 if grep -Eq '^CONFIG_PACKAGE_(honk|luci-app-honk|luci-i18n-honk-[^=]*)=[ym]$' .config; then
     exit 1
 fi
@@ -67,9 +68,16 @@ assert image["type"] == "sysupgrade"
 print(image["name"])
 ' "$target/profiles.json")
 manifest=${firmware%-squashfs-sysupgrade.itb}.manifest
-for package in uhttpd uhttpd-mod-ubus uhttpd-mod-ucode luci-mod-status luci-mod-network luci-mod-system; do
+for package in uhttpd uhttpd-mod-ubus uhttpd-mod-ucode luci-mod-status luci-mod-network luci-mod-system kmod-phy-maxlinear; do
     grep -q "^$package " "$target/$manifest"
 done
+rootfs_id=$(python3 -c '
+import hashlib, json, sys
+profile = json.load(open(sys.argv[1]))["profiles"]["fiberhome_hg5585f-ct"]
+packages = " ".join(sorted(set(profile["device_packages"]))) + "\n"
+print(hashlib.md5(packages.encode()).hexdigest()[:8])
+' "$target/profiles.json")
+find build_dir -path "*/linux-airoha_an7581/target-dir-$rootfs_id/lib/modules/*/mxl-gpy.ko" -print -quit | grep -q .
 if grep -Ei '^(honk|luci-app-honk|luci-i18n-honk[^ ]*) ' "$target/$manifest"; then
     exit 1
 fi
