@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef _AIROHA_VXLAN_H
+#define _AIROHA_VXLAN_H
+
+#include "airoha_vxlan_format.h"
+
+struct airoha_vxlan_ticket {
+	struct net_device *dev;
+	u32 words[AIROHA_VXLAN_WORDS];
+	u32 epoch;
+	u32 ingress_ifindex;
+};
+
+static void airoha_vxlan_init(struct airoha_ppe *ppe);
+static void airoha_vxlan_fini(struct airoha_ppe *ppe);
+static void airoha_vxlan_bind_failed(struct airoha_ppe *ppe);
+static bool airoha_vxlan_rx_match(struct airoha_flow_table_entry *e,
+				 struct sk_buff *skb, bool rx_wlan);
+static bool airoha_vxlan_faulted(struct airoha_ppe *ppe);
+static bool airoha_vxlan_live(struct airoha_ppe *ppe,
+			      struct airoha_flow_table_entry *e);
+static void airoha_vxlan_release(struct airoha_ppe *ppe,
+			       struct airoha_flow_table_entry *e);
+static int airoha_vxlan_prepare(struct airoha_ppe *ppe, struct flow_rule *rule,
+			       struct net_device *odev,
+			       struct airoha_flow_data *data,
+			       struct airoha_vxlan_ticket *ticket);
+static int airoha_vxlan_attach(struct airoha_ppe *ppe,
+			      struct airoha_flow_table_entry *e,
+			      const struct airoha_vxlan_ticket *ticket);
+/* Implementation is included after the PPE's private lock/FOE helpers.
+ * This keeps the extension out of the upstream driver's public API.
+ */
+#endif

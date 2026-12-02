@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../.."
+work=/data/tmp/ponwrt-vxlan/tests
+mkdir -p "$work"
+export TMPDIR="$work"
+cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=undefined,address -g \
+ -Itests/vxlan/include -Itarget/linux/airoha/files/drivers/net/ethernet/airoha \
+ tests/vxlan/test_format.c -o "$work/test-format"
+"$work/test-format"

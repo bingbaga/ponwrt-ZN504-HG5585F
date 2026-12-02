@@ -1,0 +1,50 @@
+# AN7581 VXLAN extension
+
+Status: experimental IPv4 encapsulation backend; default off. No hardware-hit or bidirectional-offload claim. Decapsulation and IPv6 outer tunnels remain software paths until the FE ingress key, VNI isolation and checksum/MTU behavior have been verified on hardware. Keep the existing 98K firmware.
+
+## Integration and upstream updates
+
+All implementation files are new under `target/linux/airoha/files/drivers/net/ethernet/airoha/`. The new `992-net-airoha-add-opt-in-vxlan-encapsulation.patch` adds private hooks to `airoha_ppe.c` and private fields to `airoha_eth.h`. Existing patches, release configs and firmware blobs are unchanged. OpenWrt's overlay copies the new files into the kernel tree before patching. `airoha_vxlan_impl.h` is included inside the PPE translation unit to reuse its private lock and FOE commit helpers without exporting an API or moving upstream code.
+
+Upstream updates can still invalidate a hook's context or driver API. Resolve that small patch against the new prepared tree; never use patch fuzz to conceal an incompatible API or force the hardware path on another SoC.
+
+## Supported experimental profile
+
+The initial route is physical Airoha ingress → routed IPv4 TCP/UDP → static VXLAN device → physical Airoha underlay egress. It uses the existing `nf_flow_table` redirect action rather than fabricating tunnel actions in netfilter. Only exact IPv4 address/port matches are accepted; bridge rules, encapsulated ingress, VLAN/PPPoE actions, PON, IPv6, tunnel metadata and replication are excluded. Use one address domain with unambiguous inner tuples; overlapping tenants are not supported.
+
+The VXLAN device must have an explicit IPv4 local and remote address, destination port 4789, a fixed source-port range (`min == max`, at least 1024), explicit TTL, TOS 0, `nolearning`, `noudpcsum`, and `df unset`. GBP/GPE, remote checksum extensions and metadata mode are rejected. FDB replay enumerates every remote for the selected MAC (or the all-zero fallback) and rejects replication or a remote that differs from the configured endpoint. Underlay routing must resolve directly to a running Airoha physical port with a valid neighbour and room for the 50-byte outer header. Initial RX binding also requires an untagged, unfragmented IPv4 TCP/UDP packet with TOS 0 and matching original tuple.
+
+This profile does not establish correct behavior for ECN changes after binding, oversized packets, every IP-ID/fragmentation case, or ingress hash aliasing. Those are hardware acceptance gates, not capabilities inferred from passing host tests. The read-only boot switch is deliberately disabled by default while these remain unverified.
+
+## Enable only for a controlled hardware test
+
+Merge `configs/vxlan-experimental.config` after the Actions merge of `configs/an7581.config` and `configs/release.config`, then apply the existing CT-only, no-Honk and ccache constraints and run `make defconfig`. Verify the resolved `.config`, device rootfs, Web components and MaxLinear WAN PHY as required by `AGENTS.md`. This fragment does not change the normal CT build.
+
+The built-in driver's boot argument is `airoha_eth.vxlan_encap=1`. With the default argument omitted, the extension allocates no state, registers no notifiers and writes no tunnel registers. Ordinary offload keeps its existing path. This change does not edit the active router's boot arguments or flash it.
+
+Example VXLAN profile (replace every address and interface with a verified test topology):
+
+```sh
+ip link add vx-test type vxlan id 100 local 192.0.2.1 remote 192.0.2.2 \
+    dev wan dstport 4789 srcport 55000 55000 ttl 64 tos 0 \
+    nolearning noudpcsum df unset
+ip link set vx-test mtu 1450 up
+```
+
+Configure the overlay addresses/routes and the normal nftables hardware flowtable for the verified test interfaces. A VXLAN interface alone does not create an eligible routed connection. Failed admission returns an error to the existing flowtable callback and leaves forwarding in software.
+
+## Resource lifecycle
+
+Only dynamic slots 32–63 are used. The format follows the retained vendor evidence in `an7581-stock-vxlan-offload.md`: control bank 4 followed by banks 0,1,2,3; FOE IPv4 action 6 at offset 0x22 and enable/index at 0x28. The FE completion bit is acknowledged when bit 31 is SET. MMIO timeout propagates as failure; a partially written slot is quarantined.
+
+Identical templates share a reference count. Before releasing a template, the driver scans all shadow FOEs that reference the slot, because a software flow can bind multiple hardware hashes. Only successful invalidation permits reuse. SRAM invalidation failure disables PPE and blocks automatic reinitialization until reboot. A tunnel-controller timeout prevents further template programming.
+
+Netdevice, neighbour, FIB and VXLAN FDB changes synchronously block admission, unlink software templates and invalidate their hardware copies. A worker waits for RTNL writers and repeats the flush before accepting a fresh snapshot. An epoch prevents an old route/FDB snapshot from being committed after an event. The retired netfilter rule ages out normally; existing traffic may remain in software until a new rule is installed.
+
+## Verification
+
+`tests/vxlan/run.sh` executes the production format/pool code with host adapters, AddressSanitizer and UndefinedBehaviorSanitizer. Fixtures cover MAC/IP/UDP/VNI byte order, IPv4 FOE action/index encoding, invalid inputs, ordered bank writes, sharing, exhaustion and uncertain-completion quarantine. They do not model the silicon.
+
+After committing and pushing locally, fast-forward the CCS checkout from the fork. Run `bash checkout/ccs/check-vxlan.sh` on CCS. It serializes with the normal build, validates the tracked patch against copies of the two prepared driver files, applies only that delta and the overlay headers, then invokes the existing toolchain through Compose for `drivers/net/ethernet/airoha/` with all available cores. It preserves toolchain, Kbuild objects, download/ccache and kernel preparation stamps. Logs, resolved configs, image ID and object hashes are recorded under `output/<revision>.vxlan-<UTC>/`. This check produces driver objects, not a flashable firmware. The final matching image/modules must still use the normal CCS build entry point.
+
+Hardware acceptance must correlate FE table readback, FOE state, captures on both underlay/overlay sides and bypassed CPU traffic. Test two VNIs with identical inner tuples, neighbour replacement, route/FDB movement, interface deletion, slot exhaustion, ECN/DF/MTU boundaries and software fallback. Do not enable decapsulation or label this implementation production-ready before those gates pass. Any subsequent lab upgrade must follow the existing topology and settings-preserving backup/sysupgrade constraints.

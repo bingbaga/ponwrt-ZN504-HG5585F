@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Compile the additive extension in the existing prepared kernel, without clean/prepare.
+set -euo pipefail
+root=/data/app/ponwrt-zn504-hg5585f
+cache=/data/tmp/ponwrt-zn504-hg5585f
+checkout="$root/checkout"
+krel=build_dir/target-aarch64_cortex-a53_musl/linux-airoha_an7581/linux-6.18.60
+kdir="$root/src/$krel"
+pdir=drivers/net/ethernet/airoha
+patch_name=992-net-airoha-add-opt-in-vxlan-encapsulation.patch
+input="$checkout/target/linux/airoha/patches-6.18/$patch_name"
+mkdir -p "$cache/tmp"
+exec 9>"$root/.build.lock"
+flock -n 9 || { echo 'A CCS build is already running' >&2; exit 1; }
+[[ -z $(git -C "$checkout" status --porcelain -uno) ]]
+[[ -f $kdir/.config && -f $kdir/$pdir/airoha_ppe.c ]]
+grep -qx 'CONFIG_ARM64=y' "$kdir/.config"
+# The prepared workspace must match this patch's baseline; validate every hunk.
+stage=$(mktemp -d "$cache/tmp/vxlan-check.XXXXXXXX")
+trap 'rm -rf -- "$stage"' EXIT
+mkdir -p "$stage/$pdir"
+cp "$kdir/$pdir/airoha_eth.h" "$kdir/$pdir/airoha_ppe.c" "$stage/$pdir/"
+previous="$cache/tmp/vxlan-applied.patch"
+if [[ -f $previous ]]; then
+    patch --batch --fuzz=0 -R -p1 -d "$stage" -i "$previous"
+fi
+patch --batch --fuzz=0 -p1 -d "$stage" -i "$input"
+# Only two hook files are updated, after the exact patch applied to a copy.
+rsync -rc "$stage/$pdir/" "$kdir/$pdir/"
+rsync -rc "$checkout/target/linux/airoha/files/$pdir/" "$kdir/$pdir/"
+mkdir -p "$root/src/target/linux/airoha/files/$pdir"
+rsync -rc "$checkout/target/linux/airoha/files/$pdir/" "$root/src/target/linux/airoha/files/$pdir/"
+cp "$input" "$root/src/target/linux/airoha/patches-6.18/$patch_name"
+cp "$input" "$previous"
+export SOURCE_REVISION=$(git -C "$checkout" rev-parse HEAD)
+export BUILD_OUTPUT="${SOURCE_REVISION:0:12}.vxlan-$(date -u +%Y%m%dT%H%M%SZ)"
+run="$root/output/$BUILD_OUTPUT"
+mkdir -p "$run"
+printf '%s\n' "$SOURCE_REVISION" > "$run/source-revision"
+cp "$root/src/.config" "$run/openwrt.config"
+cp "$kdir/.config" "$run/kernel.config"
+cp "$input" "$run/hooks.patch"
+sha256sum "$kdir/$pdir/"airoha_vxlan*.h "$kdir/$pdir/airoha_ppe.c" "$kdir/$pdir/airoha_eth.h" > "$run/source.sha256"
+docker image inspect ponwrt-hg5585f-ct-builder:local --format '{{.Id}}' > "$run/builder-image"
+compose=(docker compose --project-directory "$root" -f "$checkout/ccs/compose.yaml")
+set +e
+"${compose[@]}" run --rm --no-deps --entrypoint bash ponwrt-zn504-hg5585f -lc '
+set -euo pipefail
+export CCACHE_DIR=/data/tmp/ponwrt-zn504-hg5585f/ccache
+export TMPDIR=/data/tmp/ponwrt-zn504-hg5585f/tmp
+cross=/workspace/src/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.4.0_musl/bin/aarch64-openwrt-linux-musl-
+"${cross}gcc" --version | head -1
+printf "CPUs: %s\n" "$(nproc)"
+cat /sys/fs/cgroup/cpu.max
+make -C /workspace/src/build_dir/target-aarch64_cortex-a53_musl/linux-airoha_an7581/linux-6.18.60 \
+ ARCH=arm64 CROSS_COMPILE="$cross" \
+ CC="/workspace/src/staging_dir/host/bin/ccache ${cross}gcc" \
+ -j"$(nproc)" drivers/net/ethernet/airoha/
+' 2>&1 | tee "$run/build.log"
+status=${PIPESTATUS[0]}
+set -e
+printf '%s\n' "$status" > "$run/build.exit"
+if [[ $status == 0 ]]; then
+    sha256sum "$kdir/$pdir/airoha_ppe.o" "$kdir/$pdir/built-in.a" > "$run/artifacts.sha256"
+fi
+printf 'VXLAN driver check: %s (exit %s)\n' "$run" "$status"
+exit "$status"

@@ -1,0 +1,166 @@
+From: PonWrt contributors
+Subject: [PATCH] net: airoha: add opt-in native FE VXLAN encapsulation extension
+
+Keep the backend in new overlay files. This patch adds only private hooks;
+no existing fork patches, firmware blobs or release configs are edited.
+IPv4 static unicast encapsulation is experimental and disabled by default.
+Decapsulation is deliberately not advertised without VNI-key validation.
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.h
++++ b/drivers/net/ethernet/airoha/airoha_eth.h
+@@ -577,6 +577,10 @@
+ 	 */
+ 	struct airoha_gdm_dev *egress_dev;
+ 	struct list_head gc_node;
++	struct list_head vxlan_node;
++	u32 vxlan_ingress_ifindex;
++	u8 vxlan_slot;
++	bool vxlan_stale;
+ 
+ 	/* Must be last --ends in a flexible-array member. */
+ 	struct airoha_foe_entry data;
+@@ -740,6 +744,7 @@
+ 
+ 	struct dentry *debugfs_dir;
+ 	bool hw_initialized;
++	struct airoha_vxlan *vxlan;
+ };
+ 
+ struct airoha_eth_soc_data {
+--- a/drivers/net/ethernet/airoha/airoha_ppe.c
++++ b/drivers/net/ethernet/airoha/airoha_ppe.c
+@@ -17,6 +17,7 @@
+ #include "airoha_regs.h"
+ #include "airoha_eth.h"
+ #include "airoha_wed.h"
++#include "airoha_vxlan.h"
+ 
+ /* Serialize airoha_gdm_dev flags, QDMA pointer and PPE CPU port
+  * configuration.
+@@ -1022,6 +1023,7 @@
+ 	lockdep_assert_held(&ppe_lock);
+ 
+ 	hlist_del_init(&e->list);
++	airoha_vxlan_release(ppe, e);
+ 	if (e->hash != 0xffff) {
+ 		e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
+ 		e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
+@@ -1197,10 +1199,15 @@
+ 			continue;
+ 		}
+ 
+-		if (!airoha_ppe_foe_compare_entry(e, hwe))
++		if (e->vxlan_stale || !airoha_vxlan_rx_match(e, skb, rx_wlan) ||
++		    !airoha_ppe_foe_compare_entry(e, hwe))
+ 			continue;
+ 
+-		airoha_ppe_foe_commit_entry(ppe, &e->data, hash, rx_wlan);
++		if (airoha_ppe_foe_commit_entry(ppe, &e->data, hash, rx_wlan) &&
++		    e->vxlan_slot) {
++			airoha_vxlan_bind_failed(ppe);
++			goto unlock;
++		}
+ 		commit_done = true;
+ 		e->hash = hash;
+ 	}
+@@ -1252,6 +1259,10 @@
+ 	e->hash = 0xffff;
+ 
+ 	spin_lock_bh(&ppe_lock);
++	if (!airoha_vxlan_live(ppe, e)) {
++		spin_unlock_bh(&ppe_lock);
++		return -EAGAIN;
++	}
+ 	hlist_add_head(&e->list, &ppe->foe_flow[hash]);
+ 	spin_unlock_bh(&ppe_lock);
+ 
+@@ -1352,6 +1363,8 @@
+ 	return airoha_ppe_get_entry_idle_time(ppe, e->data.ib1);
+ }
+ 
++#include "airoha_vxlan_impl.h"
++
+ static int airoha_ppe_flow_offload_replace(struct airoha_eth *eth,
+ 					   struct flow_cls_offload *f)
+ {
+@@ -1359,6 +1372,7 @@
+ 	struct airoha_flow_table_entry *e;
+ 	struct airoha_gdm_dev *egress_dev;
+ 	struct airoha_flow_data data = {};
++	struct airoha_vxlan_ticket tunnel = {};
+ 	struct net_device *odev = NULL;
+ 	struct flow_action_entry *act;
+ 	u8 dsfield = 0, l4proto = 0;
+@@ -1466,9 +1480,19 @@
+ 	    !is_valid_ether_addr(data.eth.h_dest))
+ 		return -EINVAL;
+ 
++	err = airoha_vxlan_prepare(eth->ppe, rule, odev, &data, &tunnel);
++	if (err) {
++		NL_SET_ERR_MSG_MOD(f->common.extack,
++				   "VXLAN encapsulation is disabled or outside the supported IPv4 static profile");
++		return err;
++	}
++	if (tunnel.dev)
++		odev = tunnel.dev;
+ 	err = airoha_ppe_foe_entry_prepare(eth, &hwe, odev, offload_type,
+ 					   &data, l4proto, dsfield,
+ 					   &egress_dev);
++	if (tunnel.dev)
++		dev_put(tunnel.dev);
+ 	if (err) {
+ 		if (err == -EOPNOTSUPP && egress_dev &&
+ 		    test_bit(AIROHA_DEV_F_PON, &egress_dev->flags))
+@@ -1550,10 +1574,15 @@
+ 		return -ENOMEM;
+ 
+ 	INIT_LIST_HEAD(&e->gc_node);
++	INIT_LIST_HEAD(&e->vxlan_node);
++	e->hash = 0xffff;
+ 	e->cookie = f->cookie;
+ 	e->egress_dev = egress_dev;
+ 	memcpy(&e->data, &hwe, sizeof(e->data));
+ 
++	err = airoha_vxlan_attach(eth->ppe, e, &tunnel);
++	if (err)
++		goto free_entry;
+ 	err = airoha_ppe_foe_flow_commit_entry(eth->ppe, e);
+ 	if (err)
+ 		goto free_entry;
+@@ -1568,6 +1597,9 @@
+ remove_foe_entry:
+ 	airoha_ppe_foe_flow_remove_entry(eth->ppe, e);
+ free_entry:
++	spin_lock_bh(&ppe_lock);
++	airoha_vxlan_release(eth->ppe, e);
++	spin_unlock_bh(&ppe_lock);
+ 	kfree(e);
+ 
+ 	return err;
+@@ -2035,7 +2067,9 @@
+ 
+ 	mutex_lock(&flow_offload_mutex);
+ 
+-	if (!eth->ppe->hw_initialized)
++	if (airoha_vxlan_faulted(eth->ppe))
++		err = -EIO;
++	else if (!eth->ppe->hw_initialized)
+ 		err = airoha_ppe_offload_setup(eth);
+ 	if (!err)
+ 		err = airoha_ppe_flow_offload_cmd(eth, type_data);
+@@ -2258,6 +2292,7 @@
+ 	if (err)
+ 		goto error_l2_flow_table_destroy;
+ 
++	airoha_vxlan_init(ppe);
+ 	return 0;
+ 
+ error_l2_flow_table_destroy:
+@@ -2274,6 +2309,7 @@
+ 	struct airoha_npu *npu;
+ 	bool was_initialized;
+ 
++	airoha_vxlan_fini(ppe);
+ 	mutex_lock(&flow_offload_mutex);
+ 
+ 	spin_lock_bh(&ppe_lock);
