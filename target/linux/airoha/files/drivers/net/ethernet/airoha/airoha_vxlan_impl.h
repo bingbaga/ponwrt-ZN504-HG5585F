@@ -441,8 +441,14 @@ static int airoha_vxlan_resolve(struct airoha_ppe *ppe, struct net_device *odev,
 		err = -EAGAIN;
 		goto out_route;
 	}
+	/* IPv4 via an IPv6 next hop needs an IPv6 dependency key/notifier. */
+	if (neigh->tbl->family != AF_INET) {
+		neigh_release(neigh);
+		err = -EOPNOTSUPP;
+		goto out_route;
+	}
 	read_lock_bh(&neigh->lock);
-	if (!(neigh->nud_state & NUD_VALID)) {
+	if (neigh->dead || !(neigh->nud_state & NUD_VALID)) {
 		err = -EAGAIN;
 	} else {
 		ether_addr_copy(encap.dest_mac, neigh->ha);
