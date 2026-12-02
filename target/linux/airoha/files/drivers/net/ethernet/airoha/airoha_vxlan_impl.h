@@ -10,10 +10,15 @@
 #include <net/vxlan.h>
 #include "airoha_vxlan_policy.h"
 #include "airoha_vxlan_table.h"
+#include "airoha_vxlan_decap.h"
 
 static bool vxlan_encap;
 module_param(vxlan_encap, bool, 0400);
 MODULE_PARM_DESC(vxlan_encap, "Experimental AN7581 IPv4 VXLAN encapsulation (default off)");
+
+static bool vxlan_decap_probe;
+module_param(vxlan_decap_probe, bool, 0400);
+MODULE_PARM_DESC(vxlan_decap_probe, "AN7581 VXLAN decapsulation lab observations (default off)");
 
 enum airoha_vxlan_counter {
 	VXLAN_RULES, VXLAN_REJECT_RULE, VXLAN_REJECT_INGRESS, VXLAN_RETRY_RTNL,
@@ -32,6 +37,7 @@ struct airoha_vxlan {
 	u32 epoch, table_generation;
 	bool blocked, stopping, fatal, controller_failed;
 	bool netdev_registered, neigh_registered, fib_registered, fdb_registered;
+	struct airoha_vxlan_decap_probe probe;
 };
 
 /* Offsets are relative to FE at 0x1fb50000. Vendor fe_core.ko writes
@@ -807,6 +813,8 @@ static int airoha_vxlan_debug_show(struct seq_file *m, void *unused)
 }
 DEFINE_SHOW_ATTRIBUTE(airoha_vxlan_debug);
 
+#include "airoha_vxlan_decap_impl.h"
+
 static int airoha_vxlan_tables_show(struct seq_file *m, void *unused)
 {
 	struct airoha_ppe *ppe = m->private;
@@ -853,7 +861,7 @@ static void airoha_vxlan_init(struct airoha_ppe *ppe)
 	struct airoha_vxlan *v;
 	int err;
 
-	if (!vxlan_encap || !airoha_is_7581(ppe->eth) ||
+	if ((!vxlan_encap && !vxlan_decap_probe) || !airoha_is_7581(ppe->eth) ||
 	    !IS_ENABLED(CONFIG_NET_SWITCHDEV))
 		return;
 	v = devm_kzalloc(ppe->eth->dev, sizeof(*v), GFP_KERNEL);
@@ -889,6 +897,9 @@ static void airoha_vxlan_init(struct airoha_ppe *ppe)
 			    &airoha_vxlan_debug_fops);
 	debugfs_create_file("vxlan_tables", 0400, ppe->debugfs_dir, ppe,
 			    &airoha_vxlan_tables_fops);
+	if (vxlan_decap_probe)
+		debugfs_create_file("vxlan_decap", 0400, ppe->debugfs_dir, ppe,
+				    &airoha_vxlan_decap_fops);
 	schedule_work(&v->work);
 	dev_warn(ppe->eth->dev, "experimental IPv4 VXLAN encapsulation enabled; decapsulation stays in software\n");
 	return;

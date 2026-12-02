@@ -19,13 +19,14 @@ grep -qx 'CONFIG_ARM64=y' "$kdir/.config"
 stage=$(mktemp -d "$cache/tmp/vxlan-check.XXXXXXXX")
 trap 'rm -rf -- "$stage"' EXIT
 mkdir -p "$stage/$pdir"
-cp "$kdir/$pdir/airoha_eth.h" "$kdir/$pdir/airoha_ppe.c" "$stage/$pdir/"
+cp "$kdir/$pdir/airoha_eth.h" "$kdir/$pdir/airoha_eth.c" \
+    "$kdir/$pdir/airoha_ppe.c" "$stage/$pdir/"
 previous="$cache/tmp/vxlan-applied.patch"
 if [[ -f $previous ]]; then
     patch --batch --fuzz=0 -R -p1 -d "$stage" -i "$previous"
 fi
 patch --batch --fuzz=0 -p1 -d "$stage" -i "$input"
-# Only two hook files are updated, after the exact patch applied to a copy.
+# Only the private hook files are updated, after exact patching of a copy.
 rsync -rc "$stage/$pdir/" "$kdir/$pdir/"
 rsync -rc "$checkout/target/linux/airoha/files/$pdir/" "$kdir/$pdir/"
 mkdir -p "$root/src/target/linux/airoha/files/$pdir"
