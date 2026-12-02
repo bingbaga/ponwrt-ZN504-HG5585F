@@ -98,7 +98,8 @@ static bool airoha_vxlan_rx_match(struct airoha_ppe *ppe,
 	struct metadata_dst *md;
 	struct airoha_gdm_dev *gdm;
 	const struct ethhdr *eth;
-	u8 buffer[24], *header;
+	u8 buffer[40], *header;
+	u32 header_len;
 	u8 proto;
 
 	if (!e->vxlan_slot)
@@ -125,11 +126,12 @@ static bool airoha_vxlan_rx_match(struct airoha_ppe *ppe,
 	}
 	if (!airoha_vxlan_ingress_match(&e->vxlan_ingress, &rx))
 		goto reject;
-	header = skb_header_pointer(skb, 0, sizeof(buffer), buffer);
+	proto = e->data.ib1 & AIROHA_FOE_IB1_BIND_UDP ? IPPROTO_UDP : IPPROTO_TCP;
+	header_len = proto == IPPROTO_TCP ? 40 : 28;
+	header = skb_header_pointer(skb, 0, header_len, buffer);
 	if (!header)
 		goto reject;
-	proto = e->data.ib1 & AIROHA_FOE_IB1_BIND_UDP ? IPPROTO_UDP : IPPROTO_TCP;
-	if (!airoha_vxlan_ipv4_match(header, sizeof(buffer), skb->len,
+	if (!airoha_vxlan_ipv4_match(header, header_len, skb->len,
 				    e->data.ipv4.orig_tuple.src_ip,
 				    e->data.ipv4.orig_tuple.dest_ip,
 				    e->data.ipv4.orig_tuple.src_port,

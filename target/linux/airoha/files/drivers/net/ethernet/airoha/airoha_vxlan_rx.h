@@ -43,7 +43,7 @@ static inline bool
 airoha_vxlan_ipv4_match(const u8 *p, u32 available, u32 packet_len,
 			u32 src_ip, u32 dst_ip, u16 src_port, u16 dst_port, u8 proto)
 {
-	u32 src, dst, total, minimum;
+	u32 src, dst, total, minimum, l4_len;
 
 	if (available < 24 || p[0] != 0x45 || p[1] ||
 	    (p[6] & 0xbf) || p[7] || p[9] != proto ||
@@ -51,8 +51,17 @@ airoha_vxlan_ipv4_match(const u8 *p, u32 available, u32 packet_len,
 		return false;
 	total = (u32)p[2] << 8 | p[3];
 	minimum = proto == 6 ? 40 : 28;
-	if (total < minimum || total > packet_len)
+	if (total < minimum || total > packet_len || available < minimum)
 		return false;
+	if (proto == 6) {
+		l4_len = (p[32] >> 4) * 4;
+		if (l4_len < 20 || l4_len > total - 20)
+			return false;
+	} else {
+		l4_len = (u32)p[24] << 8 | p[25];
+		if (l4_len < 8 || l4_len > total - 20)
+			return false;
+	}
 	src = (u32)p[12] << 24 | (u32)p[13] << 16 | (u32)p[14] << 8 | p[15];
 	dst = (u32)p[16] << 24 | (u32)p[17] << 16 | (u32)p[18] << 8 | p[19];
 	return src == src_ip && dst == dst_ip &&
