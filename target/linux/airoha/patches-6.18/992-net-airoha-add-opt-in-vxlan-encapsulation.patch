@@ -244,7 +244,7 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  
  	hwe = airoha_ppe_foe_get_entry_locked(ppe, hash);
  	if (!hwe)
-@@ -2037,6 +2037,8 @@
+@@ -2069,8 +2069,10 @@
  	mutex_lock(&flow_offload_mutex);
  
  	if (airoha_vxlan_faulted(eth->ppe))
@@ -253,3 +253,5 @@ Decapsulation is deliberately not advertised without VNI-key validation.
 +		err = -EBUSY;
  	else if (!eth->ppe->hw_initialized)
  		err = airoha_ppe_offload_setup(eth);
+ 	if (!err)
+ 		err = airoha_ppe_flow_offload_cmd(eth, type_data);
