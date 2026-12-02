@@ -50,6 +50,10 @@
   confirm `lan1` binds the MaxLinear GPY211C driver, has carrier, and
   installs the configured default route. Verify traffic from the LAN
   client through PonWrt reaches the upstream gateway and an external host.
+- Do not trust a cached per-device `.manifest` from an earlier build. Derive
+  the delivered manifest from the selected CT rootfs APK database, verify its
+  installed kernel ABI against `profiles.json`, and check the actual driver
+  and Web files. The output collector must reject mismatched image hashes.
 - Make source changes in the local checkout, verify them, commit the intended
   files, and push to the fork's `origin/master`. To incorporate upstream changes,
   fetch `wuziwei/ponwrt-ZN504-HG5585F` locally, integrate its `master`, and push

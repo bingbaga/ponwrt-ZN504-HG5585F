@@ -2,6 +2,8 @@
 """Exercise generated lab inputs without altering a production configuration."""
 import importlib.util
 import os
+import sys
+sys.dont_write_bytecode = True
 from pathlib import Path
 import tempfile
 import unittest

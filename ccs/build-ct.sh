@@ -67,40 +67,9 @@ cp .config "$output/resolved.config"
 make download -j"$jobs"
 make -j"$jobs" V=s
 
-target=bin/targets/airoha/an7581
-firmware=$(python3 -c '
-import json, sys
-from pathlib import Path
-p = json.loads(Path(sys.argv[1]).read_text())["profiles"]
-assert set(p) == {"fiberhome_hg5585f-ct"}
-image, = p["fiberhome_hg5585f-ct"]["images"]
-assert image["type"] == "sysupgrade"
-print(image["name"])
-' "$target/profiles.json")
-manifest=${firmware%-squashfs-sysupgrade.itb}.manifest
-for package in uhttpd uhttpd-mod-ubus uhttpd-mod-ucode luci-mod-status luci-mod-network luci-mod-system kmod-phy-maxlinear; do
-    grep -q "^$package " "$target/$manifest"
-done
-if [[ ${VXLAN_LAB_TEST:-0} == 1 ]]; then
-    for package in kmod-vxlan vxlan ip-full; do
-        grep -q "^$package " "$target/$manifest"
-    done
-fi
-rootfs_id=$(python3 -c '
-import hashlib, json, sys
-profile = json.load(open(sys.argv[1]))["profiles"]["fiberhome_hg5585f-ct"]
-packages = " ".join(sorted(set(profile["device_packages"]))) + "\n"
-print(hashlib.md5(packages.encode()).hexdigest()[:8])
-' "$target/profiles.json")
-find build_dir -path "*/linux-airoha_an7581/target-dir-$rootfs_id/lib/modules/*/mxl-gpy.ko" -print -quit | grep -q .
-if grep -Ei '^(honk|luci-app-honk|luci-i18n-honk[^ ]*) ' "$target/$manifest"; then
-    exit 1
-fi
-(
-    cd "$target"
-    awk -v f="$firmware" '$2 == f || $2 == "*" f' sha256sums | sha256sum -c -
-)
-cp "$target/$firmware" "$target/$manifest" "$output/"
-cd "$output"
-sha256sum "$firmware" "$manifest" > SHA256SUMS
-sha256sum -c SHA256SUMS
+# Per-device manifests can survive from older revisions. Derive inventory from
+# the APK database in the actual CT rootfs and verify its kernel ABI instead.
+args=()
+[[ ${VXLAN_LAB_TEST:-0} == 1 ]] && args+=(--lab)
+python3 ccs/collect-ct.py . "$output" "${args[@]}"
+(cd "$output" && sha256sum -c SHA256SUMS)
