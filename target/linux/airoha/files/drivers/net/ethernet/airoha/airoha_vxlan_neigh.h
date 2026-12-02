@@ -10,6 +10,14 @@ struct airoha_vxlan_neigh_key {
 	u8 mac[6];
 };
 
+/* Revalidate a rule's L2 action after neighbour events predating its ticket. */
+static inline bool
+airoha_vxlan_neigh_usable(const u8 expected[6], const u8 current[6],
+			 bool valid, bool ipv4)
+{
+	return ipv4 && valid && !memcmp(expected, current, 6);
+}
+
 /* addr is an opaque, network-order IPv4 key, not an arithmetic value. */
 static inline bool
 airoha_vxlan_neigh_changed(const struct airoha_vxlan_neigh_key *underlay,

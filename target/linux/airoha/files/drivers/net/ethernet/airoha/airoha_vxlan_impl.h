@@ -522,6 +522,81 @@ static int airoha_vxlan_ingress_resolve(struct airoha_ppe *ppe,
 	return 0;
 }
 
+/* The netfilter action can predate our admission epoch. Re-resolve the
+ * translated inner route and compare its live neighbour with that action.
+ * IPv4 via IPv6 next hops are rejected on both sides of the tunnel.
+ */
+static int airoha_vxlan_inner_check(struct flow_rule *rule, struct net_device *odev,
+				  const u8 *dmac)
+{
+	struct airoha_flow_data inner = {};
+	struct flow_match_ipv4_addrs addrs;
+	struct flow_match_ports ports;
+	struct flow_match_basic basic;
+	struct flow_action_entry *act;
+	struct neighbour *neigh;
+	struct flowi4 fl4 = {};
+	struct rtable *rt;
+	int i, err = 0;
+
+	ASSERT_RTNL();
+	flow_rule_match_ipv4_addrs(rule, &addrs);
+	flow_rule_match_ports(rule, &ports);
+	flow_rule_match_basic(rule, &basic);
+	inner.v4.src_addr = addrs.key->src;
+	inner.v4.dst_addr = addrs.key->dst;
+	inner.src_port = ports.key->src;
+	inner.dst_port = ports.key->dst;
+	flow_action_for_each(i, act, &rule->action) {
+		if (act->id != FLOW_ACTION_MANGLE)
+			continue;
+		switch (act->mangle.htype) {
+		case FLOW_ACT_MANGLE_HDR_TYPE_IP4:
+			err = airoha_ppe_flow_mangle_ipv4(act, &inner);
+			break;
+		case FLOW_ACT_MANGLE_HDR_TYPE_TCP:
+		case FLOW_ACT_MANGLE_HDR_TYPE_UDP:
+			err = airoha_ppe_flow_mangle_ports(act, &inner);
+			break;
+		case FLOW_ACT_MANGLE_HDR_TYPE_ETH:
+			break;
+		default:
+			return -EOPNOTSUPP;
+		}
+		if (err)
+			return err;
+	}
+	fl4.flowi4_oif = odev->ifindex;
+	fl4.flowi4_proto = basic.key->ip_proto;
+	fl4.saddr = inner.v4.src_addr;
+	fl4.daddr = inner.v4.dst_addr;
+	fl4.fl4_sport = inner.src_port;
+	fl4.fl4_dport = inner.dst_port;
+	rt = ip_route_output_key(&init_net, &fl4);
+	if (IS_ERR(rt))
+		return PTR_ERR(rt);
+	if (rt->rt_type != RTN_UNICAST || rt->dst.dev != odev ||
+	    rt->dst.lwtstate || dst_xfrm(&rt->dst)) {
+		err = -EOPNOTSUPP;
+		goto out;
+	}
+	neigh = dst_neigh_lookup(&rt->dst, &fl4.daddr);
+	if (!neigh) {
+		err = -EAGAIN;
+		goto out;
+	}
+	read_lock_bh(&neigh->lock);
+	if (!airoha_vxlan_neigh_usable(dmac, neigh->ha,
+				      !neigh->dead && (neigh->nud_state & NUD_VALID),
+				      neigh->tbl->family == AF_INET))
+		err = -EAGAIN;
+	read_unlock_bh(&neigh->lock);
+	neigh_release(neigh);
+out:
+	ip_rt_put(rt);
+	return err;
+}
+
 static int airoha_vxlan_prepare(struct airoha_ppe *ppe, struct flow_rule *rule,
 			       struct net_device *odev,
 			       struct airoha_flow_data *data,
@@ -591,7 +666,9 @@ static int airoha_vxlan_prepare(struct airoha_ppe *ppe, struct flow_rule *rule,
 		goto unlock;
 	}
 	ticket->epoch = READ_ONCE(v->epoch);
-	err = airoha_vxlan_resolve(ppe, odev, data->eth.h_dest, ticket);
+	err = airoha_vxlan_inner_check(rule, odev, data->eth.h_dest);
+	if (!err)
+		err = airoha_vxlan_resolve(ppe, odev, data->eth.h_dest, ticket);
 	if (err)
 		atomic64_inc(&v->counters[VXLAN_REJECT_ROUTE]);
 unlock:

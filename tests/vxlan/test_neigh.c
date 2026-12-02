@@ -31,6 +31,13 @@ int main(void)
  assert(airoha_vxlan_neigh_changed(&underlay, 19, inner, &event, false));
  event.mac[5] ^= 1;
  assert(airoha_vxlan_neigh_changed(&underlay, 19, inner, &event, true));
+ /* Reject a stale pre-notifier rule MAC and IPv4 via an IPv6 next hop. */
+ assert(airoha_vxlan_neigh_usable(inner, inner, true, true));
+ assert(!airoha_vxlan_neigh_usable(inner, inner, true, false));
+ assert(!airoha_vxlan_neigh_usable(inner, inner, false, true));
+ memcpy(event.mac, inner, 6);
+ event.mac[5] ^= 1;
+ assert(!airoha_vxlan_neigh_usable(inner, event.mac, true, true));
  puts("VXLAN neighbour invalidation tests: PASS");
  return 0;
 }
