@@ -567,6 +567,7 @@ static int airoha_vxlan_inner_check(struct flow_rule *rule, struct net_device *o
 			return err;
 	}
 	fl4.flowi4_oif = odev->ifindex;
+	fl4.flowi4_flags = FLOWI_FLAG_ANYSRC;
 	fl4.flowi4_proto = basic.key->ip_proto;
 	fl4.saddr = inner.v4.src_addr;
 	fl4.daddr = inner.v4.dst_addr;
