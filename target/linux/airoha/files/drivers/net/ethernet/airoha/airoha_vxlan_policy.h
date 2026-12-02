@@ -4,6 +4,17 @@
 #include <linux/types.h>
 #include <net/flow_dissector.h>
 
+/* CPU0 action7 experiment: the same outer tuple stripped VNI237 and238
+ * into identical RX virtual-interface metadata. Until an independent match
+ * domain is verified, keep every VXLAN ingress/ENC rule in software.
+ */
+static inline bool airoha_vxlan_decap_must_fallback(bool vxlan_ingress, u64 keys)
+{
+	return vxlan_ingress ||
+	       (keys & ((1ULL << FLOW_DISSECTOR_KEY_ENC_KEYID) |
+			(1ULL << FLOW_DISSECTOR_KEY_ENC_IPV4_ADDRS)));
+}
+
 static inline bool airoha_vxlan_keys_supported(u64 keys)
 {
 	const u64 allowed =

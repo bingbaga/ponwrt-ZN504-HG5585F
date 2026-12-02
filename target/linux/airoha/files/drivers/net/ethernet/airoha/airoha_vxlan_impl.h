@@ -662,13 +662,24 @@ static int airoha_vxlan_prepare(struct airoha_ppe *ppe, struct flow_rule *rule,
 	struct flow_action_entry *act;
 	int i, redirects = 0;
 	struct net_device *idev;
+	bool vxlan_ingress = false;
 	int err;
 
+	if (flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_META)) {
+		flow_rule_match_meta(rule, &meta);
+		rcu_read_lock();
+		idev = dev_get_by_index_rcu(&init_net, meta.key->ingress_ifindex);
+		vxlan_ingress = idev && netif_is_vxlan(idev);
+		rcu_read_unlock();
+	}
+	if (airoha_vxlan_decap_must_fallback(vxlan_ingress,
+					    rule->match.dissector->used_keys))
+		return -EOPNOTSUPP;
 	if (!odev || !netif_is_vxlan(odev))
 		return 0;
 	if (v)
 		atomic64_inc(&v->counters[VXLAN_RULES]);
-	if (!v || READ_ONCE(v->blocked) || READ_ONCE(v->stopping) ||
+	if (!vxlan_encap || !v || READ_ONCE(v->blocked) || READ_ONCE(v->stopping) ||
 	    READ_ONCE(v->fatal) || READ_ONCE(v->controller_failed) ||
 	    rule->is_bridge || data->vlan.num || data->pppoe.num ||
 	    !flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_IPV4_ADDRS) ||

@@ -30,10 +30,15 @@ trap recovery EXIT HUP INT TERM
 sleep "$delay"
 cat "$probe" > "$out/before.txt"
 cat /sys/kernel/debug/ppe/vxlan_tables > "$out/tables-before.txt"
-printf 'arm %s %s %s %s 0\n' "$ifindex" "$src" "$dst" "$vni" > "$probe" 2> "$out/arm-error.txt" || {
- echo failed > "$out/arm-status"; exit 1;
-}
-echo armed > "$out/arm-status"
+printf 'arm %s %s %s %s 0\n' "$ifindex" "$src" "$dst" "$vni" > "$out/request.txt"
+# One write syscall: shell printf implementations may split or retry writes.
+dd if="$out/request.txt" of="$probe" bs=128 count=1 2> "$out/arm-error.txt" || true
+cat "$probe" > "$out/after-arm.txt"
+if grep -q 'quarantine 1' "$out/after-arm.txt"; then
+ echo armed > "$out/arm-status"
+else
+ echo refused > "$out/arm-status"; exit 1
+fi
 sleep 3
 cat "$probe" > "$out/capture.txt"
 printf 'stop\n' > "$probe" || true

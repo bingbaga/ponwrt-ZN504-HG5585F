@@ -56,6 +56,12 @@ int main(void)
  assert(!airoha_vxlan_fixed_port(1023, 1024));
  assert(!airoha_vxlan_fixed_port(65535, 0));
  assert(airoha_vxlan_fixed_port(65534, 65535));
+ /* Hardware action7 lost VNI in the measured RX domain. Never admit an
+  * inner-only ingress flow or ENC match as ordinary hardware forwarding. */
+ assert(airoha_vxlan_decap_must_fallback(true, nft_keys));
+ assert(airoha_vxlan_decap_must_fallback(false, nft_keys | (1ULL << FLOW_DISSECTOR_KEY_ENC_KEYID)));
+ assert(airoha_vxlan_decap_must_fallback(false, nft_keys | (1ULL << FLOW_DISSECTOR_KEY_ENC_IPV4_ADDRS)));
+ assert(!airoha_vxlan_decap_must_fallback(false, nft_keys));
  assert(airoha_vxlan_keys_supported(nft_keys));
  assert(airoha_vxlan_keys_supported(nft_keys | (1ULL << FLOW_DISSECTOR_KEY_TCP)));
  assert(!airoha_vxlan_keys_supported(nft_keys | (1ULL << FLOW_DISSECTOR_KEY_ENC_KEYID)));
