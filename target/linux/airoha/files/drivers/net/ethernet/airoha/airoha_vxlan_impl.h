@@ -446,12 +446,12 @@ static int airoha_vxlan_ingress_resolve(struct airoha_ppe *ppe,
 #if IS_ENABLED(CONFIG_NET_DSA)
 	dp = dsa_port_from_netdev(idev);
 	if (!IS_ERR(dp)) {
-		if (dp->ds->index || dp->cpu_port_in_lag || dp->lag ||
+		if (!dp->cpu_dp || dp->ds->index || dp->cpu_port_in_lag || dp->lag ||
 		    dp->index >= AIROHA_MAX_DSA_PORTS ||
 		    !dp->cpu_dp->tag_ops || dp->cpu_dp->tag_ops->proto != DSA_TAG_PROTO_MTK)
 			return -EOPNOTSUPP;
 		conduit = dsa_port_to_conduit(dp);
-		if (!conduit || dsa_conduit_find_user(conduit, 0, dp->index) != idev)
+		if (!conduit || conduit->dsa_ptr != dp->cpu_dp || dp->user != idev)
 			return -EOPNOTSUPP;
 		in->dsa = true;
 		in->port = dp->index;
