@@ -1,0 +1,21 @@
+services:
+  ponwrt-zn504-hg5585f:
+    image: ponwrt-hg5585f-ct-builder:local
+    build: ./checkout/ccs
+    working_dir: /workspace/src
+    network_mode: bridge
+    volumes:
+      - ./src:/workspace/src
+      - ./output:/workspace/output
+      - ./checkout/ccs/build-ct.sh:/workspace/build-ct.sh:ro
+      - /data/tmp/ponwrt-zn504-hg5585f:/data/tmp/ponwrt-zn504-hg5585f
+    environment:
+      FORCE: "1"
+      FORCE_UNSAFE_CONFIGURE: "1"
+      TMPDIR: /data/tmp/ponwrt-zn504-hg5585f/tmp
+      GOCACHE: /data/tmp/ponwrt-zn504-hg5585f/go-cache
+      GOMODCACHE: /data/tmp/ponwrt-zn504-hg5585f/go-mod
+      SOURCE_REVISION: ${SOURCE_REVISION:?}
+      BUILD_OUTPUT: ${BUILD_OUTPUT:?}
+    mem_limit: 24g
+    command: ["bash", "/workspace/build-ct.sh"]
