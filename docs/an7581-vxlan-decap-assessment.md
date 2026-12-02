@@ -103,3 +103,85 @@ VXLAN使用另一套字段：`PpeParseVXLANTunnelInfo()` 写入隧道使能、�
 静态伪代码是反编译观察，不是硬件执行证据。已保存26条本轮完整REA记录及逐次MCP响应；向只读样本目录导出汇总包失败，因此不宣称生成了该汇总文件。一个猜测的函数名`PpeExtIfHandler`未解析，其余本报告引用的函数均返回成功；未知项不作为结论依据。
 
 CCS与本地原始输出：`output/vxlan-decap-20261202/`，包含REA结果、Evidence索引、伪代码、pcap和设备快照。没有保留活动分析会话或测试进程，没有新增测试接口/防火墙规则；30项配置哈希一致，测试后Web表单/概览HTTP200，WAN carrier/default route正常，.44经99.1外网ping2/2成功。
+
+## 7. 继续追踪后的编码准备度
+
+本节是同日后续分析，基线仍为 `f5bc12ba83`。**现在足以编写默认关闭、只捕获和丢弃实验流量的 action7 验证后端；尚不足以启用对 LAN 的通用硬件解封装转发。** 下一步需要用代码验证硬件的逐包行为，而不是继续仅搜索固件中的功能名称。具体接口、字段、实验阶段和停止条件见[实现计划](superpowers/plans/2026-12-02-vxlan-decap-readiness.md)。这不代表解封装代码已实现或实机已通过。
+
+### 7.1 新确认的 QDMA 接收协议
+
+在原厂 `qdma_lan.ko` 的 `qdma_bm_receive_packets()` 中，`GET_HIR()==0x0e` 分支在普通 Ethernet RX callback 前执行：
+
+```text
+marker = (rx_msg0 >> 14) & 0xffff
+virtual_if = (rx_msg2 >> 24) & 0xff
+ra_sw_nat_hook_tunnel_down_acc_hook(skb, packet_len,
+                                  marker, virtual_if,
+                                  0x7275, &rx_msg1, 4)
+```
+
+`ecnt_hwnat_entry_init()` 在同一 HIR 条件下把该 hook 设置为 `PpeExtIfTUNNELDOWNHandler()`。后者接受 `0x7297..0x7299`；VXLAN 对应虚拟接口范围 `0xe2..0xf5`，按 `DstPort[virtual_if]` 恢复设备，调用 `PpeRxinfoHandler()`、`eth_type_trans()` 和 `netif_rx()`。匹配的有效接口必须处于 UP；其处理分支对无效接口/过长报文执行释放。已读分支没有逐包重新读取 VNI。
+
+这是比“FOE中有动作7”更完整的收包协议，但仍只是静态调用链：不能据此认为描述符里保留了 VNI，或认为原厂这条分支已经在当前镜像上运行。marker也不是普通报文里的可信VLAN值；新代码必须同时检查描述符来源、实验FOE所有权和接口生命周期。
+
+当前开源 `airoha_eth.c` 在完成 scattered frame 后读取 reason/hash，给普通 DSA 报文附加端口metadata，随后走正常 GRO。它没有对应的隧道marker/虚拟接口恢复分派。实验hook应在完整skb形成之后、DSA metadata选择和PPE学习之前取得原始msg0/msg1/msg2；不能在每个fragment上分别处理，也不能先把0x7298当DSA端口号。
+
+### 7.2 action7 是回流候选机制，不能直接当 LAN 输出动作
+
+新反编译的 `PpeSetInfoBlk2()` 确认其第二参数写到 IB2 `[8:5]`。因此 `PpeSetForcePortInfo(..., magic=0x7298)` 的 `PpeSetInfoBlk2(...,4,...)` 确实设置 PSE端口4；当前AN7581驱动枚举将4定义为 `FE_PSE_PORT_PPE1`。这指向PPE回流，不能把参数4解释成CPU端口或LAN4。
+
+`PpeSetPortInfo()` 对 `0x7297..0x7299` 把magic写入IPv4 FOE字节偏移`0x2e`，即word11高16位；`PpeSetExtIfNum()` 对`0x7298`查找`DstPort[0xe2..0xf5]`，把接口号写入扩展状态与条目动作字段。与上述RX协议合看，已经能定义“规则标记—RX描述符—虚拟接口”的候选关联。尚未证明所有动作间的硬件转换顺序、首个发送者，以及多个VNI在回流查找中的隔离。
+
+```mermaid
+flowchart LR
+    OUTER["外层UDP报文 / 当前可见外层学习键"] --> RULE["候选action7 + 隧道模板"]
+    RULE --> PPE["厂商设置PSE端口4：PPE1回流"]
+    PPE -. "待实机核对实际剥头、标记与匹配键" .-> RX["QDMA marker / virtual_if"]
+    RX --> CPU["厂商恢复VXLAN设备并netif_rx"]
+    RX --> PROBE["新实验后端：捕获后丢弃"]
+```
+
+实线代表静态代码中明确的操作，虚线是尚待测量的硬件连接。CPU剥头后以`0x728d`回注的路径仍然存在，与此候选机制分别计数和验收。
+
+### 7.3 规则接入还受内核生成条件约束
+
+已直接读取CCS上本项目准备好的Linux6.18.60源码：`nf_flow_rule_match()`只有在反向`dst->lwtstate`含TX tunnel info时才增加ENC地址/VNI匹配；`flow_offload_decap_tunnel()`也以反向lwtstate为条件，且反向`FLOW_OFFLOAD_XMIT_DIRECT`会提前返回。因此，代码中存在`FLOW_ACTION_TUNNEL_DECAP`并不意味着当前普通VXLAN netdevice测试一定生成这个action。现有扩展识别VXLAN egress，不能直接把这段接纳逻辑用于ingress。
+
+第一版实验采用显式测试规则，不伪造netfilter没有提供的outer/VNI条件。以后若接入自动flow offload，需要在原有完整匹配键白名单基础上单独增加VXLAN ingress识别及严格的ENC mask检查；缺少匹配字段时返回`-EOPNOTSUPP`，保留Linux软件处理。
+
+### 7.4 已具备的编码依据与仍需实验的事实
+
+| 项目 | 准备度与代码边界 |
+| --- | --- |
+| FE五组SRAM读回 | 可直接实现；与写入共用`ppe_lock`，一次只持锁操作一组，失败不返回伪造数据 |
+| RX描述符字段提取 | 可直接实现纯函数与测试；实际消费报文还需所有权/完整帧/生命周期检查 |
+| action7候选模板与FOE编码 | 可写实验builder，保留原始学习键；使用自有动态槽，不能假定厂商固定槽1/4可安全共用 |
+| marker到VXLAN设备恢复 | 可写受控登记/撤销接口；实验只捕获并丢弃，不据marker直接投递到租户接口 |
+| action7逐包剥头及动态槽适用性 | 必须由实验固件抓包和SRAM读回确认；控制字/宏名不代替硬件执行证据 |
+| VNI/内层key隔离、校验和及ECN | 未证实；不同VNI、不同内层端口等负例通过前，禁止自动BIND到LAN |
+| 普通VXLAN ingress的nf_flow_rule形态 | 源码条件已明确，实际测试规则还未采集；不能声称现成TC/nft路径已经支持 |
+
+如果action7剥头后丢失VNI而硬件又没有逐包校验，就拒绝该硬件模式，继续Linux软件解封装；不能用“控制面只登记一个VNI”代替数据面隔离。CPU/PPE协作方案也必须先证明回注域与普通物理流量之间的匹配隔离，不能借此绕开同一问题。
+
+## 8. 后续分析的证据索引
+
+本轮没有访问DUT、刷机、修改网络配置或重跑吞吐测试；设备状态描述沿用第6节对应的上一轮记录，不作为本轮新核验。原始MCP响应、伪代码与`REA-EVIDENCE.tsv`、`SHA256SUMS`保存在本地和CCS的`output/vxlan-decap-readiness/`。REA会话已关闭，分析snapshot保留在CCS共享REA的`/workspace/workspace/`。
+
+| 新增分析对象 | SHA-256 |
+| --- | --- |
+| 原厂`qdma_lan.ko` | `b0f4015b65178be27ff705fc278c3ece051307a18a7c7e424936724624cad8e1` |
+| 原厂`eth.ko` | `c3aac3e4f04698243f615733bf3940c740d84cdb10f317b7a4c4e44ce8d96ea4` |
+| 原厂kernel导入包装`kernel_exact.elf` | `68fe201e8690c7330b4dda4162a6efa3e90c759afbbcbd32d69947bdbd1f1079` |
+
+kernel ELF为既存的分析导入包装，不把其文件哈希当成原始闪存镜像的哈希。hw_nat/eth在两个样本namespace中的文件名不同，复用依据是完整内容哈希相同。
+
+| 结论 | REA Evidence ID |
+| --- | --- |
+| QDMA RX提取marker/virtual_if及前置hook | `ev_180a3f81e8c142e6551ebbc008d9cba5f3372e3b2dedf11e697620a1ac0a1417` |
+| 隧道接收handler、action7模板、强制端口调用 | `ev_3391502ba9a905bedeeea248fb1ae714870e177ac78a00733350e86a40901cef` |
+| IB2端口编码及隧道接收hook初始化 | `ev_42d7a36902cd3136f0cf8edd840674d967cdd6e23ac68eed06aa36cba27bf145` |
+| magic写入FOE与虚拟接口关联 | `ev_4bc8457d14e199c87f3afa0c93dd6f842e2b776a627db5551a91360ce781670c` |
+| QDMA TX从元数据高16位取得magic | `ev_5f921c39649ba0e7d4bd81aceddd4807531130965ae4fac2d89775566ff302fe` |
+| 原厂VXLAN收发与ECNT hook位置 | `ev_0bc03b1a2f2d3ac112cb0f8dfe312a87224fef26e3dc60d2dfb46eb79291c777` |
+
+先前只搜索`MOV W/X,#0x7298`没有覆盖其他立即数构造方式。本轮另检索hw_nat、eth、qdma_lan、qdma_wan的MOVZ/MOVK移位形式，并追查元数据和RX描述符；hw_nat仍只找到两个直接比较消费者。该有界搜索没有确定最初生成TX magic的完整来源，不据此断言软件或硅片没有相关能力。kernel全量符号响应超过MCP预算时，已导出完整保留Evidence再筛选；没有使用被截断的控制台预览作为全量搜索结论。
