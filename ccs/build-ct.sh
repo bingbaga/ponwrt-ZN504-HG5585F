@@ -57,6 +57,9 @@ assert image["type"] == "sysupgrade"
 print(image["name"])
 ' "$target/profiles.json")
 manifest=${firmware%-squashfs-sysupgrade.itb}.manifest
+for package in uhttpd uhttpd-mod-ubus uhttpd-mod-ucode luci-mod-status luci-mod-network luci-mod-system; do
+    grep -q "^$package " "$target/$manifest"
+done
 if grep -Ei '^(honk|luci-app-honk|luci-i18n-honk[^ ]*) ' "$target/$manifest"; then
     exit 1
 fi
