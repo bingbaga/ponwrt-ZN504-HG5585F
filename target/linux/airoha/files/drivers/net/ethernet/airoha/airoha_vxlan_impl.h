@@ -5,6 +5,7 @@
 #include <net/fib_notifier.h>
 #include <net/netevent.h>
 #include <net/neighbour.h>
+#include <net/dst_metadata.h>
 #include <net/switchdev.h>
 #include <net/vxlan.h>
 #include "airoha_vxlan_policy.h"
@@ -13,12 +14,19 @@ static bool vxlan_encap;
 module_param(vxlan_encap, bool, 0400);
 MODULE_PARM_DESC(vxlan_encap, "Experimental AN7581 IPv4 VXLAN encapsulation (default off)");
 
+enum airoha_vxlan_counter {
+	VXLAN_RULES, VXLAN_REJECT_RULE, VXLAN_REJECT_INGRESS, VXLAN_RETRY_RTNL,
+	VXLAN_REJECT_ROUTE, VXLAN_TEMPLATES, VXLAN_WRITE_ERRORS,
+	VXLAN_RX_MATCH, VXLAN_RX_REJECT, VXLAN_BIND_ERRORS, VXLAN_COUNTERS,
+};
+
 struct airoha_vxlan {
 	struct airoha_ppe *ppe;
 	struct airoha_vxlan_pool pool;
 	struct list_head flows;
 	struct work_struct work;
 	struct notifier_block netdev_nb, neigh_nb, fib_nb, fdb_nb;
+	atomic64_t counters[VXLAN_COUNTERS];
 	u32 epoch;
 	bool blocked, stopping, fatal, controller_failed;
 	bool netdev_registered, neigh_registered, fib_registered, fdb_registered;
@@ -49,8 +57,10 @@ static int airoha_vxlan_write(void *ctx, unsigned int slot,
 	err = read_poll_timeout_atomic(airoha_fe_rr, val, val & BIT(31),
 				       10, 1000, false, v->ppe->eth,
 				       VXLAN_TABLE_CTRL);
-	if (err)
+	if (err) {
 		v->controller_failed = true;
+		atomic64_inc(&v->counters[VXLAN_WRITE_ERRORS]);
+	}
 	return err;
 }
 
@@ -75,32 +85,61 @@ static void airoha_vxlan_fail_closed(struct airoha_vxlan *v)
 
 static void airoha_vxlan_bind_failed(struct airoha_ppe *ppe)
 {
+	atomic64_inc(&ppe->vxlan->counters[VXLAN_BIND_ERRORS]);
 	airoha_vxlan_fail_closed(ppe->vxlan);
 }
 
-static bool airoha_vxlan_rx_match(struct airoha_flow_table_entry *e,
+static bool airoha_vxlan_rx_match(struct airoha_ppe *ppe,
+				 struct airoha_flow_table_entry *e,
 				 struct sk_buff *skb, bool rx_wlan)
 {
-	struct iphdr buffer, *iph;
-	__be16 ports_buffer[2], *ports;
+	struct airoha_vxlan_rx_context rx = {};
+	struct airoha_vxlan *v = ppe->vxlan;
+	struct metadata_dst *md;
+	struct airoha_gdm_dev *gdm;
+	const struct ethhdr *eth;
+	u8 buffer[24], *header;
+	u8 proto;
 
 	if (!e->vxlan_slot)
 		return true;
-	if (rx_wlan || !skb->dev || skb->dev->ifindex != e->vxlan_ingress_ifindex ||
-	    skb->protocol != htons(ETH_P_IP) || skb_vlan_tag_present(skb) || skb->mark)
-		return false;
-	iph = skb_header_pointer(skb, 0, sizeof(buffer), &buffer);
-	if (!iph || iph->version != 4 || iph->ihl != 5 ||
-	    (iph->frag_off & htons(IP_MF | IP_OFFSET)) || iph->tos ||
-	    (iph->protocol != IPPROTO_TCP && iph->protocol != IPPROTO_UDP))
-		return false;
-	/* Never bind a hardware-parsed inner tuple to an outer VXLAN packet. */
-	if (ntohl(iph->saddr) != e->data.ipv4.orig_tuple.src_ip ||
-	    ntohl(iph->daddr) != e->data.ipv4.orig_tuple.dest_ip)
-		return false;
-	ports = skb_header_pointer(skb, sizeof(buffer), sizeof(ports_buffer), ports_buffer);
-	return ports && ntohs(ports[0]) == e->data.ipv4.orig_tuple.src_port &&
-	       ntohs(ports[1]) == e->data.ipv4.orig_tuple.dest_port;
+	if (rx_wlan || !skb->dev || skb_vlan_tag_present(skb) || skb->mark ||
+	    !skb_mac_header_was_set(skb) ||
+	    skb_mac_header(skb) < skb->head ||
+	    skb_mac_header(skb) + ETH_HLEN != skb->data)
+		goto reject;
+	rx.ifindex = skb->dev->ifindex;
+	rx.skb_protocol = ntohs(skb->protocol);
+	eth = eth_hdr(skb);
+	rx.frame_protocol = ntohs(eth->h_proto);
+	md = skb_metadata_dst(skb);
+	if (md) {
+		if (md->type != METADATA_HW_PORT_MUX)
+			goto reject;
+		rx.hw_port_mux = true;
+		rx.port = md->u.port_info.port_id;
+		gdm = netdev_priv(skb->dev);
+		if (airoha_is_valid_gdm_dev(ppe->eth, gdm) &&
+		    rx.port < ARRAY_SIZE(gdm->port->dsa_meta))
+			rx.metadata_owned = md == gdm->port->dsa_meta[rx.port];
+	}
+	if (!airoha_vxlan_ingress_match(&e->vxlan_ingress, &rx))
+		goto reject;
+	header = skb_header_pointer(skb, 0, sizeof(buffer), buffer);
+	if (!header)
+		goto reject;
+	proto = e->data.ib1 & AIROHA_FOE_IB1_BIND_UDP ? IPPROTO_UDP : IPPROTO_TCP;
+	if (!airoha_vxlan_ipv4_match(header, sizeof(buffer), skb->len,
+				    e->data.ipv4.orig_tuple.src_ip,
+				    e->data.ipv4.orig_tuple.dest_ip,
+				    e->data.ipv4.orig_tuple.src_port,
+				    e->data.ipv4.orig_tuple.dest_port, proto))
+		goto reject;
+	atomic64_inc(&v->counters[VXLAN_RX_MATCH]);
+	return true;
+reject:
+	atomic64_inc(&v->counters[VXLAN_RX_REJECT]);
+	return false;
 }
 
 /* One software flow can bind more than one learned hash. Scan every shadow
@@ -387,6 +426,50 @@ out_route:
 	return err;
 }
 
+/* The control plane sees a DSA user netdev; QDMA learning sees its conduit.
+ * Preserve both identities and accept only the FE's own port metadata.
+ */
+static int airoha_vxlan_ingress_resolve(struct airoha_ppe *ppe,
+				       struct net_device *idev,
+				       struct airoha_vxlan_ingress *in)
+{
+	struct net_device *conduit = idev;
+	struct airoha_gdm_dev *gdm;
+#if IS_ENABLED(CONFIG_NET_DSA)
+	struct dsa_port *dp;
+#endif
+
+	ASSERT_RTNL();
+	if (!idev || !net_eq(dev_net(idev), &init_net) || !netif_running(idev))
+		return -EOPNOTSUPP;
+	in->logical_ifindex = idev->ifindex;
+#if IS_ENABLED(CONFIG_NET_DSA)
+	dp = dsa_port_from_netdev(idev);
+	if (!IS_ERR(dp)) {
+		if (dp->ds->index || dp->cpu_port_in_lag || dp->lag ||
+		    dp->index >= AIROHA_MAX_DSA_PORTS ||
+		    !dp->cpu_dp->tag_ops || dp->cpu_dp->tag_ops->proto != DSA_TAG_PROTO_MTK)
+			return -EOPNOTSUPP;
+		conduit = dsa_port_to_conduit(dp);
+		if (!conduit || dsa_conduit_find_user(conduit, 0, dp->index) != idev)
+			return -EOPNOTSUPP;
+		in->dsa = true;
+		in->port = dp->index;
+	}
+#endif
+	if (!in->dsa && netdev_uses_dsa(idev))
+		return -EOPNOTSUPP;
+	if (!net_eq(dev_net(conduit), &init_net))
+		return -EOPNOTSUPP;
+	gdm = netdev_priv(conduit);
+	if (!airoha_is_valid_gdm_dev(ppe->eth, gdm) ||
+	    test_bit(AIROHA_DEV_F_PON, &gdm->flags) ||
+	    (in->dsa && !gdm->port->dsa_meta[in->port]))
+		return -EOPNOTSUPP;
+	in->conduit_ifindex = conduit->ifindex;
+	return 0;
+}
+
 static int airoha_vxlan_prepare(struct airoha_ppe *ppe, struct flow_rule *rule,
 			       struct net_device *odev,
 			       struct airoha_flow_data *data,
@@ -401,17 +484,18 @@ static int airoha_vxlan_prepare(struct airoha_ppe *ppe, struct flow_rule *rule,
 	struct flow_action_entry *act;
 	int i, redirects = 0;
 	struct net_device *idev;
-	bool valid_ingress;
 	int err;
 
 	if (!odev || !netif_is_vxlan(odev))
 		return 0;
+	if (v)
+		atomic64_inc(&v->counters[VXLAN_RULES]);
 	if (!v || READ_ONCE(v->blocked) || READ_ONCE(v->stopping) ||
 	    READ_ONCE(v->fatal) || READ_ONCE(v->controller_failed) ||
 	    rule->is_bridge || data->vlan.num || data->pppoe.num ||
 	    !flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_IPV4_ADDRS) ||
 	    !flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_PORTS))
-		return -EOPNOTSUPP;
+		goto unsupported;
 	flow_rule_match_control(rule, &control);
 	flow_rule_match_ipv4_addrs(rule, &addrs);
 	flow_rule_match_ports(rule, &ports);
@@ -419,43 +503,52 @@ static int airoha_vxlan_prepare(struct airoha_ppe *ppe, struct flow_rule *rule,
 	flow_rule_match_basic(rule, &basic);
 	if (basic.mask->ip_proto != 0xff ||
 	    (basic.key->ip_proto != IPPROTO_TCP && basic.key->ip_proto != IPPROTO_UDP))
-		return -EOPNOTSUPP;
+		goto unsupported;
 	if (!airoha_vxlan_keys_supported(rule->match.dissector->used_keys))
-		return -EOPNOTSUPP;
+		goto unsupported;
 	if (flow_rule_match_key(rule, FLOW_DISSECTOR_KEY_IP)) {
 		struct flow_match_ip ip;
 
 		flow_rule_match_ip(rule, &ip);
 		if (ip.key->tos || ip.mask->ttl)
-			return -EOPNOTSUPP;
+			goto unsupported;
 	}
 	flow_action_for_each(i, act, &rule->action) {
 		if (act->id == FLOW_ACTION_REDIRECT)
 			redirects++;
 		else if (act->id != FLOW_ACTION_MANGLE && act->id != FLOW_ACTION_CSUM)
-			return -EOPNOTSUPP;
+			goto unsupported;
 	}
 	if (redirects != 1)
-		return -EOPNOTSUPP;
+		goto unsupported;
 	if (control.key->addr_type != FLOW_DISSECTOR_KEY_IPV4_ADDRS ||
 	    addrs.mask->src != cpu_to_be32(~0U) ||
 	    addrs.mask->dst != cpu_to_be32(~0U) ||
 	    ports.mask->src != cpu_to_be16(0xffff) ||
 	    ports.mask->dst != cpu_to_be16(0xffff) ||
 	    meta.mask->ingress_ifindex != ~0U)
-		return -EOPNOTSUPP;
-	rcu_read_lock();
-	idev = dev_get_by_index_rcu(&init_net, meta.key->ingress_ifindex);
-	valid_ingress = idev &&
-		airoha_is_valid_gdm_dev(ppe->eth, netdev_priv(idev));
-	rcu_read_unlock();
-	if (!valid_ingress || !rtnl_trylock())
-		return -EOPNOTSUPP;
+		goto unsupported;
+	if (!rtnl_trylock()) {
+		atomic64_inc(&v->counters[VXLAN_RETRY_RTNL]);
+		return -EAGAIN;
+	}
+	idev = __dev_get_by_index(&init_net, meta.key->ingress_ifindex);
+	err = airoha_vxlan_ingress_resolve(ppe, idev, &ticket->ingress);
+	if (err) {
+		atomic64_inc(&v->counters[VXLAN_REJECT_INGRESS]);
+		goto unlock;
+	}
 	ticket->epoch = READ_ONCE(v->epoch);
-	ticket->ingress_ifindex = meta.key->ingress_ifindex;
 	err = airoha_vxlan_resolve(ppe, odev, data->eth.h_dest, ticket);
+	if (err)
+		atomic64_inc(&v->counters[VXLAN_REJECT_ROUTE]);
+unlock:
 	rtnl_unlock();
 	return err;
+unsupported:
+	if (v)
+		atomic64_inc(&v->counters[VXLAN_REJECT_RULE]);
+	return -EOPNOTSUPP;
 }
 
 static int airoha_vxlan_attach(struct airoha_ppe *ppe,
@@ -484,7 +577,8 @@ static int airoha_vxlan_attach(struct airoha_ppe *ppe,
 		goto out;
 	}
 	e->vxlan_slot = slot;
-	e->vxlan_ingress_ifindex = ticket->ingress_ifindex;
+	e->vxlan_ingress = ticket->ingress;
+	atomic64_inc(&v->counters[VXLAN_TEMPLATES]);
 	list_add_tail(&e->vxlan_node, &v->flows);
 out:
 	spin_unlock_bh(&ppe_lock);
@@ -509,6 +603,36 @@ static void airoha_vxlan_fini(struct airoha_ppe *ppe)
 	cancel_work_sync(&v->work);
 	airoha_vxlan_flush(v);
 }
+
+static int airoha_vxlan_debug_show(struct seq_file *m, void *unused)
+{
+	static const char * const names[VXLAN_COUNTERS] = {
+		"rules", "reject_rule", "reject_ingress", "retry_rtnl",
+		"reject_route", "templates", "write_errors",
+		"rx_match", "rx_reject", "bind_errors",
+	};
+	struct airoha_ppe *ppe = m->private;
+	struct airoha_vxlan *v = ppe->vxlan;
+	int i;
+
+	if (!v)
+		return 0;
+	for (i = 0; i < VXLAN_COUNTERS; i++)
+		seq_printf(m, "%s: %lld\n", names[i], atomic64_read(&v->counters[i]));
+	spin_lock_bh(&ppe_lock);
+	seq_printf(m, "blocked: %u fatal: %u controller_failed: %u epoch: %u\n",
+		   v->blocked, v->fatal, v->controller_failed, v->epoch);
+	for (i = 0; i < AIROHA_VXLAN_SLOTS; i++) {
+		struct airoha_vxlan_slot *slot = &v->pool.slots[i];
+
+		if (slot->refs || slot->poisoned)
+			seq_printf(m, "slot %d refs %u quarantined %u\n",
+				   i + AIROHA_VXLAN_FIRST_SLOT, slot->refs, slot->poisoned);
+	}
+	spin_unlock_bh(&ppe_lock);
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(airoha_vxlan_debug);
 
 static void airoha_vxlan_init(struct airoha_ppe *ppe)
 {
@@ -547,6 +671,8 @@ static void airoha_vxlan_init(struct airoha_ppe *ppe)
 	if (err)
 		goto fail;
 	v->fdb_registered = true;
+	debugfs_create_file("vxlan", 0444, ppe->debugfs_dir, ppe,
+			    &airoha_vxlan_debug_fops);
 	schedule_work(&v->work);
 	dev_warn(ppe->eth->dev, "experimental IPv4 VXLAN encapsulation enabled; decapsulation stays in software\n");
 	return;
