@@ -28,3 +28,10 @@ cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=undefined,address -g \
  -Itests/vxlan/include -Itarget/linux/airoha/files/drivers/net/ethernet/airoha \
  tests/vxlan/test_decap_rx.c -o "$work/test-decap-rx"
 "$work/test-decap-rx"
+
+for name in decap_format decap_state; do
+ cc -std=gnu11 -Wall -Wextra -Werror -fsanitize=undefined,address -g \
+  -Itests/vxlan/include -Itarget/linux/airoha/files/drivers/net/ethernet/airoha \
+  "tests/vxlan/test_$name.c" -o "$work/test-$name"
+ "$work/test-$name"
+done

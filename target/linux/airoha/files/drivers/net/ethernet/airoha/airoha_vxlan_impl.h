@@ -115,6 +115,11 @@ static bool airoha_vxlan_faulted(struct airoha_ppe *ppe)
 	return ppe->vxlan && READ_ONCE(ppe->vxlan->fatal);
 }
 
+static bool airoha_vxlan_probe_isolated(struct airoha_ppe *ppe)
+{
+	return ppe->vxlan && ppe->vxlan->probe.isolated;
+}
+
 /* If invalidation cannot be confirmed, stop PPE and prohibit automatic
  * reinitialization. A live FOE must never see a recycled tunnel template.
  */
@@ -769,6 +774,7 @@ static void airoha_vxlan_fini(struct airoha_ppe *ppe)
 
 	if (!v)
 		return;
+	airoha_vxlan_decap_fini(v);
 	WRITE_ONCE(v->stopping, true);
 	if (v->fdb_registered)
 		unregister_switchdev_notifier(&v->fdb_nb);
@@ -877,6 +883,7 @@ static void airoha_vxlan_init(struct airoha_ppe *ppe)
 	v->fib_nb.notifier_call = airoha_vxlan_fib_event;
 	v->fdb_nb.notifier_call = airoha_vxlan_fdb_event;
 	ppe->vxlan = v;
+	airoha_vxlan_decap_init(v);
 	err = register_netdevice_notifier(&v->netdev_nb);
 	if (err)
 		goto fail;
@@ -898,7 +905,7 @@ static void airoha_vxlan_init(struct airoha_ppe *ppe)
 	debugfs_create_file("vxlan_tables", 0400, ppe->debugfs_dir, ppe,
 			    &airoha_vxlan_tables_fops);
 	if (vxlan_decap_probe)
-		debugfs_create_file("vxlan_decap", 0400, ppe->debugfs_dir, ppe,
+		debugfs_create_file("vxlan_decap", 0600, ppe->debugfs_dir, ppe,
 				    &airoha_vxlan_decap_fops);
 	schedule_work(&v->work);
 	dev_warn(ppe->eth->dev, "experimental IPv4 VXLAN encapsulation enabled; decapsulation stays in software\n");

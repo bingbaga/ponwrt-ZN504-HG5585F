@@ -233,3 +233,23 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  
  		if (netdev_uses_dsa(netdev)) {
  			struct airoha_gdm_port *port = dev->port;
+--- a/drivers/net/ethernet/airoha/airoha_ppe.c
++++ b/drivers/net/ethernet/airoha/airoha_ppe.c
+@@ -1162,6 +1162,8 @@
+ 	u32 index, state;
+ 
+ 	spin_lock_bh(&ppe_lock);
++	if (airoha_vxlan_probe_isolated(ppe))
++		goto unlock;
+ 
+ 	hwe = airoha_ppe_foe_get_entry_locked(ppe, hash);
+ 	if (!hwe)
+@@ -2037,6 +2037,8 @@
+ 	mutex_lock(&flow_offload_mutex);
+ 
+ 	if (airoha_vxlan_faulted(eth->ppe))
+ 		err = -EIO;
++	else if (airoha_vxlan_probe_isolated(eth->ppe))
++		err = -EBUSY;
+ 	else if (!eth->ppe->hw_initialized)
+ 		err = airoha_ppe_offload_setup(eth);

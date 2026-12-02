@@ -23,6 +23,9 @@ static bool airoha_vxlan_rx_match(struct airoha_ppe *ppe,
 				 struct airoha_flow_table_entry *e,
 				 struct sk_buff *skb, bool rx_wlan);
 static bool airoha_vxlan_faulted(struct airoha_ppe *ppe);
+static bool airoha_vxlan_probe_isolated(struct airoha_ppe *ppe);
+static void airoha_vxlan_decap_init(struct airoha_vxlan *v);
+static void airoha_vxlan_decap_fini(struct airoha_vxlan *v);
 static bool airoha_vxlan_live(struct airoha_ppe *ppe,
 			      struct airoha_flow_table_entry *e);
 static void airoha_vxlan_release(struct airoha_ppe *ppe,

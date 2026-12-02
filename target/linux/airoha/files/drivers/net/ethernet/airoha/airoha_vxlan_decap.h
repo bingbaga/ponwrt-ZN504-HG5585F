@@ -4,6 +4,8 @@
 
 #define VXLAN_DECAP_RECORDS 32
 #define VXLAN_DECAP_BYTES 128
+#include "airoha_vxlan_decap_state.h"
+#include "airoha_vxlan_decap_format.h"
 
 struct airoha_vxlan_decap_record {
 	u64 seq;
@@ -17,5 +19,13 @@ struct airoha_vxlan_decap_probe {
 	u64 packets;
 	u32 records;
 	struct airoha_vxlan_decap_record ring[VXLAN_DECAP_RECORDS];
+	struct airoha_vxlan_decap_state state;
+	struct airoha_vxlan_decap_candidate candidate;
+	struct delayed_work watchdog;
+	struct net_device *dev;
+	u32 words[17], written_foe[20], returned_foe[20];
+	u32 hash, budget, dropped;
+	int last_error;
+	bool isolated, programmed;
 };
 #endif
