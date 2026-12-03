@@ -581,6 +581,9 @@ static int airoha_vxlan_return_show(struct seq_file *m, void *unused)
   return -ENODEV;
  for (i = 0; i < RETURN_COUNTERS; i++)
   seq_printf(m, "%s %lld\n", names[i], atomic64_read(&v->ret.counters[i]));
+ seq_printf(m, "dma_count %u stage %u msg %08x len %u bytes %*phN\n",
+  READ_ONCE(v->ret.dma_count), READ_ONCE(v->ret.dma_stage), READ_ONCE(v->ret.dma_msg),
+  READ_ONCE(v->ret.dma_len), (int)sizeof(v->ret.dma_bytes), v->ret.dma_bytes);
  seq_printf(m, "post_count %u post_stage %u post_iif %u post_status %x flow_stage %u\n",
   READ_ONCE(v->ret.post_count), READ_ONCE(v->ret.post_stage), READ_ONCE(v->ret.post_iif),
   READ_ONCE(v->ret.post_status), READ_ONCE(v->ret.flow_stage));

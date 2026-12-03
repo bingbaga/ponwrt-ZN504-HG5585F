@@ -37,6 +37,8 @@ struct airoha_vxlan_return {
  struct airoha_gdm_dev *owner;
  __be32 vni;
  u32 next_id, epoch;
+ u32 dma_count, dma_stage, dma_msg, dma_len;
+ u8 dma_bytes[48];
  u32 post_count, post_stage, post_iif, post_status, flow_stage;
  bool enabled, observe, post_registered, ingress_registered;
  atomic64_t counters[RETURN_COUNTERS];

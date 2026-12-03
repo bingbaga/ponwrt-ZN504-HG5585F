@@ -140,8 +140,14 @@ static bool airoha_vxlan_return_dma(struct airoha_ppe *ppe, u32 msg1,
  if (!v || !READ_ONCE(v->ret.enabled) || READ_ONCE(v->ret.observe) ||
      !READ_ONCE(ppe->eth->vxlan_return_reserved) || hash < 0x2000 || hash >= 0x4000)
   return false;
+ WRITE_ONCE(v->ret.dma_count, READ_ONCE(v->ret.dma_count) + 1);
+ WRITE_ONCE(v->ret.dma_stage, 1);
+ WRITE_ONCE(v->ret.dma_len, len);
+ WRITE_ONCE(v->ret.dma_msg, msg1);
+ memcpy(v->ret.dma_bytes, data, min_t(unsigned int, len, sizeof(v->ret.dma_bytes)));
  if (len < ETH_HLEN + 28 || p[12] != 8 || p[13])
   return true;
+ WRITE_ONCE(v->ret.dma_stage, 2);
  p += ETH_HLEN;
  spin_lock_bh(&ppe_lock);
  list_for_each_entry(f, &v->ret.flows, node) {
@@ -150,6 +156,7 @@ static bool airoha_vxlan_return_dma(struct airoha_ppe *ppe, u32 msg1,
       !airoha_vxlan_return_packet_ok(p, len - ETH_HLEN, len - ETH_HLEN,
         f->key.src_ip, f->key.dest_ip, f->key.src_port, f->key.dest_port))
    continue;
+  WRITE_ONCE(v->ret.dma_stage, 3);
   occupied = false;
   list_for_each_entry(other, &v->ret.flows, node)
    if (other != f && other->hash == hash)
@@ -166,6 +173,7 @@ static bool airoha_vxlan_return_dma(struct airoha_ppe *ppe, u32 msg1,
    break;
   if (f->hash != 0xffff && f->hash != hash && !airoha_vxlan_return_unbind(v, f))
    break;
+  WRITE_ONCE(v->ret.dma_stage, 4);
   entry = f->hwe;
   /* Publish ownership before any commit which can partially succeed. */
   f->hash = hash;
