@@ -15,4 +15,9 @@ static inline unsigned int airoha_vxlan_domain_port(bool reserved,
 {
  return reserved && port == 8 ? 15 : port;
 }
+static inline bool airoha_vxlan_reserved_inject_ready(bool reserved, bool isolated,
+                                                    bool quarantine, bool observing)
+{
+ return reserved && isolated && !quarantine && observing;
+}
 #endif

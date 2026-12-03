@@ -12,5 +12,10 @@ int main(void)
  assert(airoha_vxlan_domain_port(true, 8) == 15);
  assert(airoha_vxlan_domain_port(true, 4) == 4);
  assert(airoha_vxlan_domain_port(true, 15) == 15);
+ assert(airoha_vxlan_reserved_inject_ready(true, true, false, true));
+ assert(!airoha_vxlan_reserved_inject_ready(false, true, false, true));
+ assert(!airoha_vxlan_reserved_inject_ready(true, false, false, true));
+ assert(!airoha_vxlan_reserved_inject_ready(true, true, true, true));
+ assert(!airoha_vxlan_reserved_inject_ready(true, true, false, false));
  puts("VXLAN parked PON admission and reserved physical forwarding: PASS");
 }

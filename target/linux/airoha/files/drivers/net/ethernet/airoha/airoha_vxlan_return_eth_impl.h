@@ -53,7 +53,7 @@ int airoha_vxlan_reserve_ports(struct airoha_eth *eth)
  ASSERT_RTNL();
  lockdep_assert_held(&flow_offload_mutex);
  if (!airoha_is_7581(eth) || !READ_ONCE(eth->vxlan_lab_pon_parked) ||
-     rcu_access_pointer(eth->npu))
+     rcu_access_pointer(eth->npu) || eth->vxlan_external_users)
   return -EOPNOTSUPP;
  for (i = 0; i < ARRAY_SIZE(eth->ports); i++) {
   struct airoha_gdm_port *port = eth->ports[i];

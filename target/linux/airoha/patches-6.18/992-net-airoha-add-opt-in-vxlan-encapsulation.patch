@@ -606,3 +606,56 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  	if (airoha_ppe_use_cpu_init(eth)) {
  		airoha_ppe_an7581_hw_init(eth);
  		airoha_ppe_hw_init(ppe);
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.h
++++ b/drivers/net/ethernet/airoha/airoha_eth.h
+@@ -793,6 +793,7 @@
+ 	bool vxlan_reinject_wed_blocked;
+ 	bool vxlan_lab_pon_parked;
+ 	bool vxlan_return_reserved;
++	unsigned int vxlan_external_users;
+ 	struct rhashtable flow_table;
+ 
+ 	struct reset_control_bulk_data rsts[AIROHA_MAX_NUM_RSTS];
+
+--- a/drivers/net/ethernet/airoha/airoha_ppe.c
++++ b/drivers/net/ethernet/airoha/airoha_ppe.c
+@@ -2250,13 +2250,27 @@
+ 	if (!eth)
+ 		goto error_module_put;
+ 
++	/* Serialize external NPU RX consumers with the exclusive table latch.
++	 * A WED attach fence alone does not block mt7915's independent NPU RX.
++	 */
++	mutex_lock(&flow_offload_mutex);
++	if (READ_ONCE(eth->vxlan_return_reserved)) {
++		mutex_unlock(&flow_offload_mutex);
++		module_put(THIS_MODULE);
++		platform_device_put(pdev);
++		return ERR_PTR(-EOPNOTSUPP);
++	}
++
+ 	if (!device_link_add(dev, &pdev->dev, DL_FLAG_AUTOREMOVE_SUPPLIER)) {
+ 		dev_err(&pdev->dev,
+ 			"failed to create device link to consumer %s\n",
+ 			dev_name(dev));
++		mutex_unlock(&flow_offload_mutex);
+ 		goto error_module_put;
+ 	}
+ 
++	eth->vxlan_external_users++;
++	mutex_unlock(&flow_offload_mutex);
+ 	return &eth->ppe->dev;
+ 
+ error_module_put:
+@@ -2273,6 +2287,10 @@
+ 	struct airoha_ppe *ppe = dev->priv;
+ 	struct airoha_eth *eth = ppe->eth;
+ 
++	mutex_lock(&flow_offload_mutex);
++	if (!WARN_ON_ONCE(!eth->vxlan_external_users))
++		eth->vxlan_external_users--;
++	mutex_unlock(&flow_offload_mutex);
+ 	module_put(THIS_MODULE);
+ 	put_device(eth->dev);
+ }

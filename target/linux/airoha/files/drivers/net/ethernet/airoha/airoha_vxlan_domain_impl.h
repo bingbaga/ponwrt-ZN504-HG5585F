@@ -48,10 +48,11 @@ static int airoha_vxlan_domains_show(struct seq_file *m, void *unused)
 	pon_rx = airoha_fe_rr(eth, REG_GDM_RXCHN_EN(2));
 	pon_loop = airoha_fe_rr(eth, REG_GDM_LPBK_CFG(2));
 	spin_unlock_bh(&ppe_lock);
-	seq_printf(m, "parked_pon %u return_reserved %u wed_fenced %u pon_rx %08x pon_loop %08x\n",
+	seq_printf(m, "parked_pon %u return_reserved %u wed_fenced %u external_users %u pon_rx %08x pon_loop %08x\n",
 		   READ_ONCE(eth->vxlan_lab_pon_parked),
 		   READ_ONCE(eth->vxlan_return_reserved),
-		   READ_ONCE(eth->vxlan_reinject_wed_blocked), pon_rx, pon_loop);
+		   READ_ONCE(eth->vxlan_reinject_wed_blocked),
+		   eth->vxlan_external_users, pon_rx, pon_loop);
 	/* RTNL trylock preserves the existing flow->RTNL lock ordering. */
 	if (rtnl_trylock()) {
 		for (i = 0; i < ARRAY_SIZE(eth->ports); i++) {
