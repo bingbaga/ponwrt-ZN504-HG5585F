@@ -176,3 +176,24 @@
   cleanup; do not claim lossless lifecycle transitions or general production
   readiness. Keep physical isolation and unsupported-profile negatives in the
   acceptance record, and distinguish bounded tests from long-term stability.
+
+
+# GRE/IPIP return NAT experiments
+
+- Read docs/an7581-gre-ipip-offload.md before enabling GRE/IPIP PPE return
+  submission. It shares the same exclusive reserved domain and cold NPU RX
+  prohibition as VXLAN; ordinary boot keeps this return path disabled.
+- Match tunnel kind, static endpoints, underlay link, GRE input/output keys
+  and key-presence bits, netdev/CT references and epoch. A GRE/IPIP skb is L3;
+  only its owned copy may receive a synthesized Ethernet shim. Retain full
+  original length/checksum validation and physical-ingress BIND refusal.
+- Linux default IPIP protocol0 is admitted only with per-packet IPv4/UDP
+  validation. Non-IPv4 payloads and unsupported flags stay in software.
+  Ordinary PPE NAT already uses the native flowtable driver; verify actual
+  forward/reverse BIND and address/port rewrites rather than adding another
+  NAT engine or treating OFFLOAD alone as hardware-hit evidence.
+- GRE/IPIP native encapsulation and hardware decapsulation remain
+  unimplemented. Never reuse the VXLAN template control word by assumption.
+  Recover the exact native format through CCS REA and pass bounded packet
+  tests before enabling it; CPU decapsulation plus PPE return NAT must be
+  reported with its remaining CPU work explicit.
