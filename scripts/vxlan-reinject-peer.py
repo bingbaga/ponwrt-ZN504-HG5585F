@@ -27,6 +27,8 @@ def fixture(mac, variant):
         total = (total & 65535) + (total >> 16)
     ip[10:12] = struct.pack('!H', (~total) & 65535)
     frame[off:] = ip
+    # Payload-only provenance marker; every hardware matching header stays equal.
+    frame[-1] = 0x50
     return bytes(frame)
 
 
