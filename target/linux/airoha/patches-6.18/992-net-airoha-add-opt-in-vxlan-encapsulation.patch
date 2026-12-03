@@ -111,7 +111,7 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  	struct net_device *odev = NULL;
  	struct flow_action_entry *act;
  	u8 dsfield = 0, l4proto = 0;
-@@ -1466,9 +1480,19 @@
+@@ -1466,9 +1480,17 @@
  	    !is_valid_ether_addr(data.eth.h_dest))
  		return -EINVAL;
  
@@ -126,8 +126,6 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  	err = airoha_ppe_foe_entry_prepare(eth, &hwe, odev, offload_type,
  					   &data, l4proto, dsfield,
  					   &egress_dev);
-+	if (tunnel.dev)
-+		dev_put(tunnel.dev);
  	if (err) {
  		if (err == -EOPNOTSUPP && egress_dev &&
  		    test_bit(AIROHA_DEV_F_PON, &egress_dev->flags))
@@ -501,3 +499,17 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  /* WED v1 leaves wireless receive processing on the CPU. */
  static void
  mtk_wed_ppe_check(struct mtk_wed_device *dev, struct sk_buff *skb,
+
+--- a/drivers/net/ethernet/airoha/airoha_ppe.c
++++ b/drivers/net/ethernet/airoha/airoha_ppe.c
+@@ -1475,6 +1475,10 @@
+ 			NL_SET_ERR_MSG_MOD(f->common.extack,
+ 					   "PON egress has no unambiguous VLAN/P-bit to GEM mapping");
++		if (tunnel.dev)
++			dev_put(tunnel.dev);
+ 		return err;
+ 	}
++	if (tunnel.dev)
++		dev_put(tunnel.dev);
+ 
+ 	/* IPv4/IPv6 5-tuples can originate from a bridge flowtable too. */
