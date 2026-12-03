@@ -197,3 +197,18 @@
   Recover the exact native format through CCS REA and pass bounded packet
   tests before enabling it; CPU decapsulation plus PPE return NAT must be
   reported with its remaining CPU work explicit.
+
+
+# Native GRE probe
+
+- Read docs/an7581-gre-ipip-native-assessment.md before programming native
+  GRE templates. Only boot-probe gre_lan may currently program the recovered
+  plain L3 GRE format. It retains the fixed tuple/SNAT, exclusive second table,
+  all-DMA quarantine and GDM1-only bounded TX controls of nat_lan.
+- Read back all five template banks before BIND. Close TX and invalidate/read
+  the FOE before releasing the slot; read back the cleared template. Uncertain
+  entry/template cleanup must stop PPE or poison the slot, never recycle it.
+- Fixed CPU frames have proven GRE protocol47/flags0/IPv4 payload plus SNAT;
+  physical LAN/WAN same-tuple negatives passed. This does not enable general
+  native GRE admission, optional GRE fields or IPIP template programming.
+  Ordinary firmware remains probe-off, and every recovery flash retains settings.
