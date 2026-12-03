@@ -88,7 +88,30 @@
   with matching kernel and modules. OpenWrt's kernel prepare stamp includes the
   patch inputs, so a patch-set change can recreate the tree. Keep ccache
   enabled for that case and let Kbuild rebuild dependents when required.
+- For narrow checks use `ccs/check-vxlan.sh`, which invokes OpenWrt's own
+  `KERNEL_MAKE` with the prepared tree's `SOURCE_DATE_EPOCH`, KCFLAGS and
+  HOSTCFLAGS. Do not substitute a hand-written direct Kbuild command with
+  different compiler spelling or flags; that previously invalidated unrelated
+  kernel command files. Keep injected diagnostic make targets out of recursive
+  Kbuild's MAKEFLAGS and pass the detected CPU count explicitly.
 - Avoid `make clean`, `dirclean`, `distclean`, and deleting the kernel build
   directory during routine iteration. If a build step needs invalidation,
   limit it to the affected component and preserve the last successful firmware
   and manifest.
+
+# VXLAN decapsulation experiments
+
+- Before changing VXLAN decapsulation admission or enabling CPU/PPE
+  reinjection, read `docs/an7581-vxlan-decap-assessment.md`, especially the
+  silicon isolation result in section9 and reinjection-domain findings in
+  section10. Action7 stripping is measured; per-packet VNI isolation failed
+  for the tested programming. Keep automatic decapsulation in software until
+  a different matcher or trusted reinjection domain passes negative tests.
+- A template VNI, virtual-interface VLAN, skb magic, QDMA channel, output
+  ACTDP, or static API table-placement argument does not independently prove
+  hardware ingress authorization. Compare actual learned keys/table domains
+  and same-tuple/different-VNI plus physical-ingress negative cases.
+- Collect `vxlan_domains` before/after actual LAN traffic when available.
+  It is read-only configuration evidence, not an atomic hardware snapshot
+  or permission to arm a probe. All-DMA quarantine blocks CPU RX only; it
+  does not contain a PPE path that can output directly to physical ports.

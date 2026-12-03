@@ -276,3 +276,142 @@ msg0=1ca60000 msg1=23160c84 msg2=e27f000e len=63
 两次实验原始文件在本地`output/vxlan-decap-device/`和`.44:/data/tmp/ponwrt-vxlan-decap/device/`，含成功/拒绝试验的采集、完整模板读回、FOE、trace、pcap和配置哈希；本地有`measurement-summary.json`及`SHA256SUMS`。配置备份不提交Git。
 
 最终固件另保存在本地`output/vxlan-decap-final-image/`，刷机备份、哈希和重启验证记录在`output/vxlan-decap-final-device/`及`.44:/data/tmp/ponwrt-vxlan-decap/final/`。本轮没有执行完整硬件解封装长时测试：VNI隔离已失败，生产接入的前置条件未满足。下一步应针对硬件VNI匹配/保留或CPU验证后可信回注域重新取证，而不是放宽当前接纳条件。
+
+
+## 10. CPU验证后的可信回注域调查（12月03日）
+
+### 10.1 新一轮REA执行与样本身份
+
+共享REA HTTP MCP旧会话已过期；在CCS通过同一服务重新初始化会话，
+复用既存样本并核对SHA-256后继续分析，没有改用本地反编译。
+`hw_nat.ko`仍为`89c0abc88f666a3fdae5eb467d855a1b92396bb6a9907fd69fe9dbb4e175dc53`，
+`fe_core.ko`为`4312c066abf1d565f7104f96bb4c146bf2200203cef48ab77a62448ea310ae1c`。
+两次原生会话均已保存独立snapshot并关闭。
+完整响应、伪代码、`REA-EVIDENCE.tsv`和哈希保留于本地及CCS
+`output/vxlan-reinject-domain/`。
+
+### 10.2 排除把静态表区选择误认为逐包身份
+
+`FoeHashFun()`的额外表区选择读取参数结构byte0x68，即此前伪代码的
+`param_1[0x1a]`低字节。新追踪到它唯一已解析直接调用者`FoeAddEntry()`：
+此函数从输入API结构byte0xb8取值，放入临时哈希参数byte0x68。
+汇编同时确认`ldrb [x19,#0xb8] → strb [sp,#0x174]`；临时结构基址为
+`sp+0x10c`。另一调用链从用户指针复制0xc0字节，再执行`FoeAddEntry()`；
+`ppeHookAddFoeEntry()`则直接转交API指针。因此，这个分支是静态规则下发
+的表放置参数，不能据此声称每个CPU回注报文都携带独立硬件域身份。
+
+真实收发建表的`PpeTxHandler()`从skb的FOE索引（byte0xce）读取硬件
+已学习条目，再解析、填充动作并调用`setPpeEntry()`。它没有通过上述
+静态API重新生成接收报文的匹配身份。静态hash表区选择与实际入口到
+PPE/UNB key的联系仍需实测，不能混用两者。
+
+### 10.3 VLAN、channel和TLS仍不是已证实的隔离机制
+
+已保存的原厂`SendToPpe()`路径为CPU按VNI选择设备后插入VID e2..f5，
+再调用`offload_eth_fast_tx_hook(skb,7)`。新核对QDMA fast hook：参数7写入
+TX msg0的channel位[7:3]，msg1常量`0x7f4007ff`的FPORT为4（PPE1）。
+QDMA ring7来自独立的descriptor队列选择；channel7、QDMA ring7、
+PSE端口7是不同字段，不能把调用参数7命名为
+“CPU7独立入口”。软件magic728d本身也没有在该hook中建立硬件match域。
+
+`foeHashTlsTypeSet()`修改PPE配置寄存器0xe88的bit8/9/10；
+`ecnt_ppe_tls_add()`检查source port并配置VID/模式。已读的这些接口
+没有给出任意24bit VXLAN VNI的逐包匹配或CPU来源认证。
+另一方面，`fe_core`同名TLS接口维护了VLAN/port的软件结构，不能仅按
+TLS名字推定它与PPE哈希隔离是同一机制。本次有界搜索不等于证明芯片
+所有classifier都不具备相关能力。
+
+当前开源IPv4条目和软件hash只显式包含原始IP/端口；L2B则有不同布局
+及ingress_vlan字段。L2B字段不能直接套用到IPv4表型，更不能用软件
+首包检查替代后续硬件逐包匹配。
+
+### 10.4 下一步代码的边界
+
+已新增私有overlay `airoha_vxlan_domain_impl.h`，由原有VXLAN lab后端
+注册`/sys/kernel/debug/ppe/vxlan_domains`，权限0400、无写入口。
+固定读取PPE0/1 global/flow/table/hash、两个default CPU-port word、
+GDM1–4 ingress/forwarding与CDM1–2 forwarding。记录版本、jiffies、
+初始化/停止/隔离状态，完整保留寄存器地址和raw word，并解码16个
+默认CPU端口nibble。读取不发起SRAM命令、不清计数器、不发送报文。
+复制时遵循flow mutex→PPE锁顺序，seq格式化在解锁后；GDM开停受RTNL
+保护，仍可能与部分读取重叠，因此它是一次有界观察，不是全局原子快照。
+
+此时还不能下发CPU回注实验：必须先证明PPE miss的实际CPU出口、
+PPE2启用/表区边界及物理入口不能伪造回注身份。全DMA隔离只拦CPU收包，
+不阻止PPE直接向物理口输出，不能拿它代替出口隔离。
+
+| 新结论 | REA Evidence ID |
+| --- | --- |
+| FoeHashFun唯一已解析直接调用者 | `ev_15bfe52cda46ed2259953e9eb8b3e394ba1272a68a8bfacdf4ce8a7e9d4c4035` |
+| FoeAddEntry输入字段到临时hash参数 | `ev_664c9eed727493f130d9eb8e9789a0184da73897738fd40071de16be20249957` |
+| byte0xb8/0x68汇编交叉确认 | `ev_acb3c303a95d1f1359d6fe5ded27ff8224afcbab4118a3f7eadb29ecb82428db`、`ev_50c8a1c55b874a71413c3b830dd07972774d653b57362260ad972cbec8e8c876` |
+| 静态API用户复制与hook调用者 | `ev_a39dece88fd8d569f465b4b0e0a0b13551fd4bdada8cacff1c9ef3208b111b7e`、`ev_3b5ab878a4f2f35c1232b98f19872a0888d7c88c5f54f842cbd9056d7f3eaa14` |
+| PPE TLS配置与source-port检查 | `ev_7be2774084b4314b15416644885778e302a28ab6bc755ede7adafc34d5ea5854` |
+| FE TLS API与软件配置分派 | `ev_0a169f4b4d75282dae58471e0f6750eaf0406692efd9339fcc96e96d78629488` |
+
+
+### 10.5 窄编译与缓存修复的实测
+
+此前`ccs/check-vxlan.sh`直接调用Kbuild，自行指定CC/CROSS_COMPILE，
+没有沿用正式OpenWrt的KCFLAGS、HOSTCFLAGS和构建时间戳。这使后续完整
+构建认为许多对象的命令行发生变化。现在从`target/linux/airoha`调用
+OpenWrt的`KERNEL_MAKE`，时间戳从当前准备树`version.date`生成。
+注入的诊断make target不向递归Kbuild传播：在递归边界清空MAKEFLAGS，
+并显式传入实际CPU数量。构建锁、成功后指纹记录和prepare复用检查保留。
+
+初次运行发现外层单引号字符串中注释含apostrophe，随后又发现GNU make
+会把`--eval`传播到递归Kbuild；两次失败分别退出127/2，未产出镜像。
+修复后`9881656cd11e.vxlan-20261203T004911Z`退出0，8核、无quota，
+目标驱动目录只CC了`airoha_ppe.o`；另有BTF宿主工具更新。
+
+完整构建`9881656cd11e.gCoeCYw2`退出0，内核阶段66.15秒，仅CC
+`init/version.o`与`init/version-timestamp.o`。抽查`net/ipv4/ip_input.o`
+及`.ip_input.o.cmd`的mtime、大小和命令文件内容均保持不变。模块重新链接、
+BTF与镜像打包仍按依赖执行，不将它们描述为无需生成。该结果只证明当前
+兼容准备树的迭代，没有声称跨Linux配置/工具链/补丁基线也可复用。
+完整比较记录为`output/vxlan-reinject-domain/kernel-reuse-result.json`。
+
+
+### 10.6 新诊断镜像的实机结果
+
+已通过板型、SHA256及`sysupgrade -T`核验，导出备份后保留配置刷入
+`r43425-9881656cd1`。镜像SHA-256为
+`f02e7bafb64baee0cbcd6fd48b3e85c3983f2db424c82c61cf90f26e243f84e0`，
+仍是CT-only/noHonk、362包、内核ABI
+`6.18.60~842ce5f9f2be42c555446dfb6ebbc051-r1`。
+新只读文件0400可用，decap probe参数为N、可写实验入口不存在。
+
+初始化前`ppe_initialized=0`、两组flow_cfg均为0，尽管global寄存器
+bit0已经为1。因此仅看enable位不足以认定PPE已经准备好。
+从.44强制eth0发HTTP seed，路由确认源99.179、首跳99.1；开发机HTTP
+server观察到源199.100，证明确经DUT WAN。之后初始化标志变为1：
+
+| 配置（初始化后） | PPE0 / 原厂PPE1 | PPE1 / 原厂PPE2 |
+| --- | --- | --- |
+| global | `00078743` | `00078743` |
+| flow | `06b9f300` | `06b9f300` |
+| table | `83c0cfb4` | `8bc0cfb4` |
+| hash | `30001101` | `30001101` |
+| default CPU word0 | `00000500` | `00000500` |
+| default CPU word8 | `00000000` | `00000000` |
+
+两个PPE的input2默认CPU端口为5，其余已解码nibble为0；这只是默认
+出口配置，不是入口授权或VNI匹配。GDM1/3/4 forwarding raw分别为
+`07f04444/17f14444/17f14444`，GDM2为`07f18888`。按现有端口枚举，
+两组PPE都出现在物理GDM转发配置中，不能直接把第二PPE宣称为CPU
+专用可信域。是否有额外入口match/classifier仍未证实。
+
+收尾30项配置哈希与刷前完全一致。Web根路径200，实际LuCI表单登录
+302后状态页200；MaxLinear GPY211C绑定、carrier1、WAN默认路由正常，
+.44经eth0/99.1对1.1.1.1三包全通。删除测试seed连接，停止开发机HTTP
+server；没有新增VXLAN设备或激活解封装试验。新后端计数显示rules0、
+templates0、blocked0、fatal0，快照quarantine0。
+
+固件及构建记录在本地`output/vxlan-domain-image/`；设备快照、
+升级记录和备份在本地`output/vxlan-domain-device/`及
+`.44:/data/tmp/ponwrt-vxlan-domain/`。备份SHA-256为
+`15f76c90f38d397718bd6e4f8f8441574621b5929b181c873405f66ca8bfa529`。
+
+下一阶段仍以两项未解事实为准入条件：硬件逐包VNI/key匹配，或物理
+流量无法伪造的CPU回注域。当前证据不足以接入生产解封装；新增诊断
+为后续CPU出口/学习键对比提供现状依据，不改变该结论。
