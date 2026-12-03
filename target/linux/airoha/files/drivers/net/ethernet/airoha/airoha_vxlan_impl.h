@@ -336,6 +336,7 @@ static int airoha_vxlan_neigh_event(struct notifier_block *nb,
 
 	struct airoha_vxlan_neigh_key key;
 	struct airoha_flow_table_entry *e;
+	struct airoha_return_flow *ret;
 	struct neighbour *neigh = ptr;
 	bool valid, changed = false;
 
@@ -368,6 +369,15 @@ static int airoha_vxlan_neigh_event(struct notifier_block *nb,
 			break;
 		}
 	}
+	list_for_each_entry(ret, &v->ret.flows, node) {
+		if (!ret->stale && ret->ready &&
+		    airoha_vxlan_return_neighbour_changed(ret->odev->ifindex,
+			ret->data.v4.dst_addr, key.ifindex, key.addr, valid,
+			ether_addr_equal(ret->data.eth.h_dest, key.mac))) {
+			changed = true;
+			break;
+		}
+	}
 	spin_unlock_bh(&ppe_lock);
 	if (changed) {
 		atomic64_inc(&v->counters[VXLAN_NEIGH_FLUSHES]);
@@ -391,7 +401,9 @@ static int airoha_vxlan_fdb_event(struct notifier_block *nb,
 	struct airoha_vxlan *v = container_of(nb, struct airoha_vxlan, fdb_nb);
 
 	if (event == SWITCHDEV_VXLAN_FDB_ADD_TO_DEVICE ||
-	    event == SWITCHDEV_VXLAN_FDB_DEL_TO_DEVICE)
+	    event == SWITCHDEV_VXLAN_FDB_DEL_TO_DEVICE ||
+	    event == SWITCHDEV_FDB_ADD_TO_DEVICE ||
+	    event == SWITCHDEV_FDB_DEL_TO_DEVICE)
 		airoha_vxlan_changed(v);
 	return NOTIFY_DONE;
 }

@@ -177,6 +177,7 @@ static void airoha_vxlan_return_flush_locked(struct airoha_vxlan *v)
  struct airoha_return_flow *f;
 
  lockdep_assert_held(&ppe_lock);
+ v->ret.epoch++;
  list_for_each_entry(f, &v->ret.flows, node) {
   f->stale = true;
   airoha_vxlan_return_unbind(v, f);
@@ -276,7 +277,7 @@ static unsigned int airoha_vxlan_return_post(void *priv, struct sk_buff *skb,
  candidate->data.dst_port = orig->src.u.udp.port;
  candidate->lease.ifindex = idev->ifindex;
  candidate->lease.vni = ntohl(READ_ONCE(((struct vxlan_dev *)netdev_priv(idev))->cfg.vni));
- candidate->lease.epoch = v->epoch;
+ candidate->lease.epoch = v->ret.epoch;
  candidate->lease.cookie = (unsigned long)ct;
  candidate->id = ++v->ret.next_id;
  candidate->hash = 0xffff;
@@ -379,11 +380,12 @@ static int airoha_vxlan_return_prepare_flow(struct airoha_vxlan *v,
   v->ret.ingress_registered = true;
  }
  spin_lock_bh(&ppe_lock);
- if (f->stale || f->lease.epoch != v->epoch ||
+ if (f->stale || f->lease.epoch != v->ret.epoch ||
      !airoha_vxlan_return_ct_ok(v, f->ct)) {
   err = -EAGAIN;
  } else {
   f->hwe = entry;
+  f->data.eth = data.eth;
   f->ready = true;
   atomic64_inc(&v->ret.counters[RETURN_READY]);
  }
@@ -422,7 +424,7 @@ static void airoha_vxlan_return_work(struct work_struct *work)
   spin_lock_bh(&ppe_lock);
   list_for_each_entry_safe(f, tmp, &r->flows, node) {
    if (!r->enabled || v->stopping || f->stale ||
-       f->lease.epoch != v->epoch || !airoha_vxlan_return_ct_ok(v, f->ct) ||
+       f->lease.epoch != v->ret.epoch || !airoha_vxlan_return_ct_ok(v, f->ct) ||
        time_after(jiffies, f->seen + AIROHA_RETURN_IDLE) ||
        !airoha_vxlan_return_vdev_ok(f->idev, htonl(f->lease.vni))) {
     f->stale = true;
@@ -510,6 +512,7 @@ static void airoha_vxlan_return_stop(struct airoha_vxlan *v)
 
 static void airoha_vxlan_return_init(struct airoha_vxlan *v)
 {
+ v->ret.epoch = 1;
  INIT_LIST_HEAD(&v->ret.flows);
  INIT_DELAYED_WORK(&v->ret.work, airoha_vxlan_return_work);
 }
@@ -558,7 +561,7 @@ static int airoha_vxlan_return_show(struct seq_file *m, void *unused)
  spin_lock_bh(&ppe_lock);
  seq_printf(m, "enabled %u observe %u ifindex %u vni %u epoch %u\n",
   v->ret.enabled, v->ret.observe, v->ret.vdev ? v->ret.vdev->ifindex : 0,
-  ntohl(v->ret.vni), v->epoch);
+  ntohl(v->ret.vni), v->ret.epoch);
  list_for_each_entry(f, &v->ret.flows, node)
   seq_printf(m, "flow %u ifindex %u vni %u epoch %u hash %x ready %u stale %u ct_status %lx key %08x:%u->%08x:%u new %08x:%u\n",
    f->id, f->lease.ifindex, f->lease.vni, f->lease.epoch, f->hash,

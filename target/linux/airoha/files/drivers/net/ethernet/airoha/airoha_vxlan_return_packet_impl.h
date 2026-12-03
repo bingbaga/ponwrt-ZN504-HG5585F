@@ -65,7 +65,7 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
   live_lease = (struct airoha_vxlan_return_lease) {
    .ifindex = skb->dev->ifindex,
    .vni = ntohl(READ_ONCE(((struct vxlan_dev *)netdev_priv(skb->dev))->cfg.vni)),
-   .epoch = v->epoch, .cookie = (unsigned long)f->ct,
+   .epoch = v->ret.epoch, .cookie = (unsigned long)f->ct,
   };
   flow = airoha_vxlan_return_flow_lookup(v, skb->dev, f->ct, &f->key,
                                         skb->len, &flowtable);
@@ -143,7 +143,7 @@ static bool airoha_vxlan_return_dma(struct airoha_ppe *ppe, u32 msg1,
  p += ETH_HLEN;
  spin_lock_bh(&ppe_lock);
  list_for_each_entry(f, &v->ret.flows, node) {
-  if (!f->ready || f->stale || !f->pending || f->lease.epoch != v->epoch ||
+  if (!f->ready || f->stale || !f->pending || f->lease.epoch != v->ret.epoch ||
       !airoha_vxlan_return_ct_ok(v, f->ct) ||
       !airoha_vxlan_return_packet_ok(p, len - ETH_HLEN, len - ETH_HLEN,
         f->key.src_ip, f->key.dest_ip, f->key.src_port, f->key.dest_port))

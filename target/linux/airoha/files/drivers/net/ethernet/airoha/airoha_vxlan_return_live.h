@@ -48,4 +48,10 @@ static inline bool airoha_vxlan_return_route_profile(bool routed, bool encap,
 {
  return routed && !encap && !vlan && !port_vlans;
 }
+static inline bool airoha_vxlan_return_neighbour_changed(u32 dep_ifindex, u32 dep_addr,
+ u32 event_ifindex, u32 event_addr, bool valid, bool same_mac)
+{
+ return dep_ifindex == event_ifindex && dep_addr == event_addr &&
+        (!valid || !same_mac);
+}
 #endif
