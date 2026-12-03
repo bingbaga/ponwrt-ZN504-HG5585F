@@ -643,3 +643,21 @@ GDM2/PON仍有指向硬件PPE2的配置，现有实验室没有有效光链路�
 BIND写入、读回及清除错误均0，清除后第二表无残留BIND；四个物理TX bitmap实测全部0，全DMA丢弃保持到自动重启。原始完整FOE、DMA记录和解析结果保存在`output/vxlan-return-domain/bind-trial-1/`。第一次启动脚本因DUT没有nohup而未执行，已改从.44持久SSH启动；失败尝试不计入通过次数。
 
 以上通过的是固定CPU输出动作的授权域判别。下一步使用固定`nat_lan`实验把同元组目的IPv4地址反向改写到LAN客户端99.179，调用既有DSA出口准备函数，从真实邻居/FDB取得MAC及端口，只有限打开GDM1 TX，其余物理TX仍封闭；规则在有限窗口后清除并关闭GDM1，失败停PPE。真实Linux VXLAN解封装接入及通用conntrack归属仍未完成。
+
+### 13.6 固定第二表DNAT和真实LAN出口通过
+
+`1cfed75cb1e2.gor1bjgi`构建退出0，镜像SHA256为`d51a04b7c228be19cfa799bdbacb41a997ca2a0bce4971b45670e51d758f9826`；刷前新离机备份为`d1b1a701aea8532d89c8051bf308fc344563fdd4258632195032b8f7a0d3c705`。板型、镜像哈希及sysupgrade-T通过后默认保留配置刷入，运行`r43592-1cfed75cb1`，30项配置哈希一致。
+
+`nat_lan`从br-lan真实邻居和FDB解析客户端MAC `bc:24:11:3e:7e:40`及DSA出口，再在第二表`0x2c84`安装固定规则：
+
+```
+orig 199.1:55237 → 199.100:4789
+new  199.1:55237 → 99.179:4789
+ib2 0003e624, data 007f0000, DSA etype 8010
+```
+
+规则写入和完整80字节读回相同，提交2个CPU包，.44 eth0实际捕获2/2：目的IPv4变为99.179，源MAC为br-lan、目的MAC为客户端，TTL63，IPv4校验和有效，payload仍为CPU标记。没有在CPU上执行该目的地址改写或Linux转发；动作由PPE规则完成并从DSA LAN实际输出。
+
+同窗口物理LAN/WAN各8个同元组报文均在第一表`0xc84`、目的仍为199.100:4789，.44收到的DNAT包中没有物理来源标记。规则清除并读回成功，GDM1 TX随后重新关闭，设备按独立恢复流程重启，保留/WED隔离均恢复默认。原始DMA记录、FOE、.44 pcap和解析断言在`output/vxlan-return-domain/nat-trial-1/`及相邻pcap。
+
+**边界：这证明CPU回注→第二表反向地址改写→真实LAN出口的硬件能力，尚不是实际VXLAN回程连接的卸载验收。** 输入是固定诊断内层帧，UDP校验和为0；尚未覆盖非零UDP校验和、TCP、MTU/分片、真实Linux VXLAN skb及长期连接。生产接入还需将内核批准的flow规则与VXLAN设备/VNI、conntrack/NAT动作和生命周期绑定，处理首包学习、规则撤销、邻居变化及软件回退。不能直接把固定探针扩展为任意skb回注接口。

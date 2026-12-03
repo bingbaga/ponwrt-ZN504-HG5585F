@@ -27,14 +27,16 @@
 
 ## Task1: Ownership and reservation diagnostics
 
-- [ ] RED tests for inactive-PON parking, reserved entry controls and forwarding port restriction.
-- [ ] Private park/reserve controls plus source/mode diagnostics; compile and review.
-- [ ] Host suite, exact narrow Kbuild and probe-on CT image.
+- [x] RED tests for inactive-PON parking, reserved entry controls and forwarding port restriction.
+- [x] Private park/reserve controls plus source/mode diagnostics; compile and review.
+- [x] Host suite, exact narrow Kbuild and probe-on CT image.
 
 ## Task2: Silicon domain acceptance
 
-- [ ] Preserve settings flash, prove HTB failure owner, park idle PON and enter HTB mode.
-- [ ] Observe real WAN learning and compare with CPU second-table keys.
-- [ ] Reboot, reserve table, test PON/QoS reentry refusal and physical LAN/WAN negative tuples.
-- [ ] CPU-output owned BIND only after above passed; gate production return NAT on its result.
+- [x] Preserve settings flash, prove HTB failure owner, park idle PON and enter HTB mode.
+- [x] Observe real WAN learning and compare with CPU second-table keys.
+- [x] Reboot, reserve table, test PON/QoS reentry refusal and physical LAN/WAN negative tuples.
+- [x] CPU-output owned BIND only after above passed; gate production return NAT on its result.
 - [ ] Build/flash probe-off, verify config/Web/PHY/external route, document result and remaining requirements.
+
+Fixed CPU-output BIND and LAN DNAT probes passed on actual DUT. Generic CPU VXLAN return flow integration remains a subsequent implementation, not a completed item in this reservation experiment. Optical/GDM3 packet tests were unavailable; gate/readback/reentry controls were verified. Final whole-branch reviewer dispatch failed to receive its task payload repeatedly; author review is the available review evidence, with weaker independence.
