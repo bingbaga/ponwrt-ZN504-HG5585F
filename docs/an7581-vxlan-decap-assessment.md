@@ -1,6 +1,6 @@
 # IPv4 VXLAN 硬件解封装：原厂调用链与当前接入边界
 
-2026-12-02，继续使用 CCS 共享 REA/Ghidra 服务分析原厂 `hw_nat.ko`、`fe_core.ko`，并在当前 `r43404-e6e43b88e0` 上做受控报文实验。本轮结论：**存在可复用的隧道动作与 CPU/PPE 协作路径，但尚未证实当前 AN7581 可以安全地将任意 IPv4 VXLAN 流直接解封装并硬件转发到 LAN。当前独立扩展仍只启用实验性封装。**
+2026-12-02至03，使用 CCS 共享 REA/Ghidra 服务追踪原厂模块，并实现独立实验驱动、编译保留配置刷机验证。**已在AN7581实机确认action7硬件剥除50字节VXLAN外层并送CPU；相同外层五元组的VNI238也命中VNI237模板，隔离负例失败，因此禁止自动硬件解封装转发到LAN。** 新代码保留默认关闭的实验入口，并明确拒绝VXLAN ingress/ENC规则自动卸载，保持Linux软件解封装。最新实测见第9节；前文保留各阶段的证据边界。
 
 这比“固件里有跳过50字节代码，因此打开DECAP位即可”更具体：已经定位了一条原厂 CPU 剥头、检查 VNI、回注 PPE 的实现，通用 DECAP 位的实际用途，以及当前可见学习条目无法区分 VNI/内层流的现象。没有据此开启未验证的解封装动作。
 
@@ -185,3 +185,94 @@ kernel ELF为既存的分析导入包装，不把其文件哈希当成原始闪�
 | 原厂VXLAN收发与ECNT hook位置 | `ev_0bc03b1a2f2d3ac112cb0f8dfe312a87224fef26e3dc60d2dfb46eb79291c777` |
 
 先前只搜索`MOV W/X,#0x7298`没有覆盖其他立即数构造方式。本轮另检索hw_nat、eth、qdma_lan、qdma_wan的MOVZ/MOVK移位形式，并追查元数据和RX描述符；hw_nat仍只找到两个直接比较消费者。该有界搜索没有确定最初生成TX magic的完整来源，不据此断言软件或硅片没有相关能力。kernel全量符号响应超过MCP预算时，已导出完整保留Evidence再筛选；没有使用被截断的控制台预览作为全量搜索结论。
+
+## 9. 独立驱动实现与硅片实测（12月03日）
+
+### 9.1 已交付代码
+
+- overlay新增`airoha_vxlan_table.h`与`airoha_vxlan_decap*.h`：同控制器SRAM读回、原始RX描述符捕获、action7候选编码、单规则实验状态和限时撤销。
+- 仍只修改独立992补丁中的私有接入点，不修改上游VXLAN/netfilter核心、既存fork补丁、98K固件或ClankerNPU。
+- 普通构建默认关闭实验；仅`VXLAN_LAB_TEST=1 VXLAN_DECAP_PROBE=1`生成实验启动参数。实验文件`/sys/kernel/debug/ppe/vxlan_decap`为root可读写，另有CAP_NET_ADMIN检查。寄存器读回文件root只读。
+- 实验仅接受CPU输出口0；厂商PPE1回流口4因缺少独立出口隔离而拒绝启用。没有把这次CPU输出结果外推为PPE1、NPU98K或全CPU绕过已通过。
+- 按实测增加规则接纳限制：VXLAN ingress或ENC地址/VNI匹配返回`-EOPNOTSUPP`，不作为普通内层流绑定到物理入口。实验后端不注册自动解封装能力。
+
+### 9.2 主动试验的隔离与恢复
+
+独立代码审查发现：依靠预期marker/hash捕获会漏掉尚未认识的变换报文；仅撤销FOE也不能证明QDMA/FE/PSE内没有残留。当前baseline没有经过验证的在线排空接口，因此实际试验采用更窄的执行条件：
+
+1. 软件流表必须为空；扫描全部可见FOE确认没有BIND；自动规则下发和RX学习绑定暂时被实验状态阻止。
+2. 从动态槽32–63中寻找软件无主且五组SRAM全零的槽。先读回验证完整模板，再提交FOE并比较除时间戳外的全部稳定字段。
+3. 提交FOE前锁存**所有QDMA RX隔离**，hook位于GDM识别、PON控制分派和skb分片组装之前。之后不再以报文内容/marker/hash作为允许进入网络栈的依据。
+4. 看门狗2秒撤销规则，64个返回描述符也可提前触发撤销。先失效并读回FOE，再清模板；本次用过的槽禁止在同一次启动中复用。
+5. 即使撤销成功，RX隔离也保持到重启。DUT本地脚本保存输出，独立45秒超时负责强制重启。每次试验只有一个主动规则；测试后核对槽32的17个word全部为零。
+
+这些规则使试验期间管理和正常收包短暂中断；它是专用实验路径，不能作为产品解封装后端。原始DMA记录的`consistent=0`表示没有执行组帧一致性判定，不能误解为已发现分片身份冲突；被动完整skb记录另行标注一致性。
+
+### 9.3 初始化与拒绝原因已定位
+
+本轮重新核对开发机8.20经8.1到199.100，上游NAT后设备观察到源199.1；.44的测试流量使用eth0/99.179经99.1，管理网卡eth1仍为8.44。
+
+开机未发生卸载请求时PPE尚未初始化，测试报文descriptor hash为0x7fff；使用`.44 curl --interface eth0`产生真实LAN→WAN TCP请求后初始化。管理网卡直接访问8.20不能替代该步骤。
+
+初次请求返回`-EBUSY`，新增诊断确认`stage=2 initialized=1 software_flows=2`。删除初始化TCP连接后立即停止防火墙，仍可能留下待异步删除的软件条目。保持防火墙回调5秒等待GC，再停止防火墙后，实验实际观察到`software_flows=0`，才允许后续建表。没有删除或绕过非空流表检查。
+
+首个请求在内核已经进入CAPTURE而shell printf报告失败，采集脚本过早重启。改为把完整命令写到普通文件，再用一次`dd`写入debugfs，并以读回`quarantine=1`为准；后续得到完整捕获。未把早期无捕获的试验当成硬件不支持。
+
+### 9.4 硬件剥头结果
+
+实验固件`r43418-24943585a5`，外层`199.1:55237→199.100:4789`，VNI237，原始学习条目`00c84 UNB IPv4 5T`。动态槽32写入并读回：
+
+```text
+template: 80001245 00000000 00000000 00000000 00000000 00000000
+          00000000 c0a8c764 c0a8c701 00000000 00000000 00000000
+          00000000 00000000 00000000 0000ed00 00000000
+FOE word8=e0000000 word10=e27f0060 word11=72980000
+```
+
+返回原始QDMA记录：
+
+```text
+msg0=1ca60000 msg1=23160c84 msg2=e27f000e len=63
+```
+
+解码得到marker0x7298、虚拟接口0xe2、CPU reason0x16、FOE索引0xc84。输入113字节，输出63字节，差50字节；输出直接从内层Ethernet MAC开始，内层IPv4/UDP和标记payload保持一致。DMA hook只复制原始字节后丢弃，没有CPU剥头操作。首轮完整捕获含21个这样的VNI237/41001帧；其余记录包括普通管理/网络流量，不计作隧道返回。
+
+这证明当前候选程序确实执行了硬件剥头并送CPU。没有证明内层转发卸载、ECN/校验和/MTU完整语义、PPE1回流或动态固定槽等价性。
+
+### 9.5 相同外层元组的隔离负例
+
+保持同一个socket、外层五元组、slot32和VNI237模板。交错发送VNI237/41001、VNI238/41001、VNI237/41003，通过内层payload中的VNI/序号和真实UDP源端口关联收包。
+
+| 返回的63字节剥头帧 | 捕获数量 | 描述符身份 |
+| --- | --- | --- |
+| VNI237，内层41001 | 12 | 同一0x7298/0xe2/0xc84 |
+| VNI238，内层41001 | 10 | 同一0x7298/0xe2/0xc84 |
+| VNI237，内层41003 | 9 | 同一0x7298/0xe2/0xc84 |
+
+**这条已编程的action7路径没有阻止VNI238继承VNI237的虚拟接口身份。** 不能把它绑定到某个VNI的LAN输出，或依靠剥头后的descriptor恢复可信VNI。对内层端口不敏感本身可用于隧道级剥头，但不能把这个outer-only条目当成某条内层连接的硬件转发规则。
+
+结论限定为本次parser/FOE/CPU输出组合，没有证明芯片所有classifier模式都不能校验VNI。若继续追求完整卸载，必须先找到并验证硬件逐包VNI匹配或独立的可信回注域；“固定一个VNI”“CPU先检查首包”不足以补齐该要求。因这一前置条件失败，本轮没有继续LAN转发、PPE回流和长时性能测试，也不推进自动解封装Task5。
+
+### 9.6 Linux软件回退
+
+在重启后无主动规则、`quarantine=0`的状态创建vx237（VNI237），捕获VXLAN接口入方向。相同socket交错发送上述三种报文，每种10包。pcap中只出现VNI237/41001的10包及VNI237/41003的10包；VNI238的10包没有出现在vx237。tcpdump报告20包、kernel drop0；实验记录30个外层报文、dropped0，硬件BIND表无对应条目。
+
+这验证了Linux软件解封装和VNI隔离的接口交付；没有把接口pcap当成应用层吞吐验收。测试临时接口已删除，防火墙恢复，.44经99.1外网ping2/2成功；30项配置哈希与刷前一致。解封装收尾固件已关闭实验启动参数。
+
+### 9.7 构建与原始数据
+
+两次实验固件都使用Actions合并配置、CT-only/noHonk、实际rootfs APK inventory和内核ABI检查。实际包含362个包及Web/LuCI、GPY211C、VXLAN文件。CCS8核，无CPU quota；保留toolchain、staging/build、下载和ccache。窄编译后核对准备树指纹再确认prepare stamp，完整构建日志没有删除Linux目录。窄编译已统一使用缓存中的pahole，消除工具版本差异；最终构建仍出现较多Kbuild编译调用，尚未确认已消除所有无关重编译，不把保留准备树等同于只重编目标驱动。
+
+| 镜像源版本 | CCS构建输出 | SHA-256 |
+| --- | --- | --- |
+| `2cecbd92c2` | `output/2cecbd92c2d4.gqG9VVq1/` | `e7e0cc106afab40ec484d090ef92d8e91960a451bf4601fa414881dc7e91ec8d` |
+| `24943585a5` | `output/24943585a501.yBddGj0I/` | `cb8d9dc23fa60207b40c3efa191bf4a511ce9cf3d81aad05802bd2042bd1d74b` |
+| `55392f1ee4` | `output/55392f1ee45e.n2ttYrgB/` | `1c61a0a904ecb872e0795cfcc192b52196e9d1e1b926fe5b85f655b37f9b8f9d` |
+
+最终镜像构建退出码为0，输出362个包，内核ABI为`6.18.60~842ce5f9f2be42c555446dfb6ebbc051-r1`；实际rootfs核对了uhttpd、Web入口、MaxLinear自动加载及`mxl-gpy.ko`、`vxlan.ko`。最终配置只保留`airoha_eth.vxlan_encap=1`，没有`vxlan_decap_probe=1`。
+
+2026-12-03最终镜像已通过板型检查、SHA256和`sysupgrade -T`，并从.44经99.1使用默认保留配置的`sysupgrade`刷入。刷前备份`preflash.tgz` SHA-256为`93263be582c3d6eea831de58137f9da89a483054318d419b7cc8638ad5117c06`；重启后运行版本为`r43420-55392f1ee4`，30项`/etc/config`哈希与刷前一致。Web根路径返回HTTP 200；通过实际LuCI表单登录后状态页也返回200（未登录的403为登录页），WAN `lan1`载入`mxl-gpy`且carrier=1，默认路由为`192.168.199.1`，设备到上游和1.1.1.1各2/2 ping成功；.44确认源99.179、首跳99.1，经eth0访问1.1.1.1为3/3成功。最终系统没有debugfs可写的`vxlan_decap`入口，实验隔离状态未遗留。
+
+两次实验原始文件在本地`output/vxlan-decap-device/`和`.44:/data/tmp/ponwrt-vxlan-decap/device/`，含成功/拒绝试验的采集、完整模板读回、FOE、trace、pcap和配置哈希；本地有`measurement-summary.json`及`SHA256SUMS`。配置备份不提交Git。
+
+最终固件另保存在本地`output/vxlan-decap-final-image/`，刷机备份、哈希和重启验证记录在`output/vxlan-decap-final-device/`及`.44:/data/tmp/ponwrt-vxlan-decap/final/`。本轮没有执行完整硬件解封装长时测试：VNI隔离已失败，生产接入的前置条件未满足。下一步应针对硬件VNI匹配/保留或CPU验证后可信回注域重新取证，而不是放宽当前接纳条件。
