@@ -509,6 +509,14 @@ static ssize_t airoha_vxlan_decap_write(struct file *file, const char __user *bu
  } else if (sscanf(command, "nat_lan %u %c", &ifindex, &extra) == 1) {
   mutex_lock(&flow_offload_mutex);
   err = airoha_vxlan_return_probe_start(v, ifindex, true);
+ } else if (sysfs_streq(command, "return_observe") ||
+            sysfs_streq(command, "start_return")) {
+  mutex_lock(&flow_offload_mutex);
+  err = airoha_vxlan_return_start(v, sysfs_streq(command, "return_observe"));
+ } else if (sysfs_streq(command, "stop_return")) {
+  mutex_lock(&flow_offload_mutex);
+  airoha_vxlan_return_stop(v);
+  err = 0;
  } else if (sysfs_streq(command, "park_pon") ||
             sysfs_streq(command, "reserve_return")) {
   mutex_lock(&flow_offload_mutex);

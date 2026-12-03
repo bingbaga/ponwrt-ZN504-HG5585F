@@ -12,6 +12,7 @@
 #include "airoha_vxlan_policy.h"
 #include "airoha_vxlan_table.h"
 #include "airoha_vxlan_decap.h"
+#include "airoha_vxlan_return_state.h"
 
 static bool vxlan_encap;
 module_param(vxlan_encap, bool, 0400);
@@ -39,6 +40,7 @@ struct airoha_vxlan {
 	bool blocked, stopping, fatal, controller_failed;
 	bool netdev_registered, neigh_registered, fib_registered, fdb_registered;
 	struct airoha_vxlan_decap_probe probe;
+	struct airoha_vxlan_return ret;
 };
 
 /* Offsets are relative to FE at 0x1fb50000. Vendor fe_core.ko writes
@@ -265,6 +267,7 @@ static void airoha_vxlan_flush(struct airoha_vxlan *v)
 	spin_lock_bh(&ppe_lock);
 	v->blocked = true;
 	v->epoch++;
+	airoha_vxlan_return_flush_locked(v);
 	/* Remove templates from lookup BEFORE invalidating their hardware copies. */
 	list_for_each_entry(e, &v->flows, vxlan_node) {
 		hlist_del_init(&e->list);
@@ -790,6 +793,7 @@ static void airoha_vxlan_fini(struct airoha_ppe *ppe)
 		return;
 	airoha_vxlan_decap_fini(v);
 	WRITE_ONCE(v->stopping, true);
+	airoha_vxlan_return_fini(v);
 	if (v->fdb_registered)
 		unregister_switchdev_notifier(&v->fdb_nb);
 	if (v->fib_registered)
@@ -837,6 +841,8 @@ DEFINE_SHOW_ATTRIBUTE(airoha_vxlan_debug);
 #include "airoha_vxlan_domain_impl.h"
 #include "airoha_vxlan_reinject_impl.h"
 #include "airoha_vxlan_return_probe_impl.h"
+#include "airoha_vxlan_return_live_impl.h"
+#include "airoha_vxlan_return_packet_impl.h"
 
 static int airoha_vxlan_tables_show(struct seq_file *m, void *unused)
 {
@@ -901,6 +907,7 @@ static void airoha_vxlan_init(struct airoha_ppe *ppe)
 	v->fdb_nb.notifier_call = airoha_vxlan_fdb_event;
 	ppe->vxlan = v;
 	airoha_vxlan_decap_init(v);
+	airoha_vxlan_return_init(v);
 	err = register_netdevice_notifier(&v->netdev_nb);
 	if (err)
 		goto fail;
@@ -921,6 +928,8 @@ static void airoha_vxlan_init(struct airoha_ppe *ppe)
 			    &airoha_vxlan_debug_fops);
 	debugfs_create_file("vxlan_tables", 0400, ppe->debugfs_dir, ppe,
 			    &airoha_vxlan_tables_fops);
+	debugfs_create_file("vxlan_return", 0400, ppe->debugfs_dir, ppe,
+			    &airoha_vxlan_return_fops);
 	debugfs_create_file("vxlan_domains", 0400, ppe->debugfs_dir, ppe,
 			    &airoha_vxlan_domains_fops);
 	if (vxlan_decap_probe)

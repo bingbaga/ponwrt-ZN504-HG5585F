@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef _AIROHA_VXLAN_RETURN_STATE_H
+#define _AIROHA_VXLAN_RETURN_STATE_H
+#include <linux/netfilter.h>
+#include <linux/netfilter_ipv4.h>
+#include <linux/netfilter_netdev.h>
+#include <net/netfilter/nf_conntrack.h>
+#include <net/netfilter/nf_conntrack_zones.h>
+#include "airoha_vxlan_return_live.h"
+#define AIROHA_RETURN_MAX_FLOWS 8
+#define AIROHA_RETURN_IDLE (5 * HZ)
+enum airoha_return_counter {
+ RETURN_CANDIDATE, RETURN_READY, RETURN_SENT, RETURN_LEARN, RETURN_BOUND,
+ RETURN_FALLBACK, RETURN_INVALIDATED, RETURN_REJECT, RETURN_COLLISION,
+ RETURN_HW_ERROR, RETURN_COUNTERS
+};
+struct airoha_return_flow {
+ struct list_head node;
+ struct nf_conn *ct;
+ struct net_device *idev, *odev;
+ struct airoha_vxlan_return_lease lease;
+ struct airoha_foe_ipv4_tuple key;
+ struct airoha_flow_data data;
+ struct airoha_foe_entry hwe;
+ unsigned long seen, probe_at;
+ u32 id, hash;
+ bool ready, stale, pending;
+};
+struct airoha_vxlan_return {
+ struct list_head flows;
+ struct delayed_work work;
+ struct nf_hook_ops post, ingress;
+ struct net_device *vdev;
+ struct airoha_gdm_dev *owner;
+ __be32 vni;
+ u32 next_id;
+ bool enabled, observe, post_registered, ingress_registered;
+ atomic64_t counters[RETURN_COUNTERS];
+};
+#endif

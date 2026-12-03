@@ -1,0 +1,34 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+#ifndef _AIROHA_VXLAN_RETURN_LIVE_H
+#define _AIROHA_VXLAN_RETURN_LIVE_H
+#include "airoha_vxlan_rx.h"
+struct airoha_vxlan_return_admission {
+ bool reserved, enabled, confirmed, reply, seen_reply, flow_owned;
+ bool dying, expired, snat, dnat;
+ u16 zone;
+ u8 proto;
+};
+struct airoha_vxlan_return_lease {
+ u32 ifindex, vni, epoch;
+ u64 cookie;
+};
+static inline bool airoha_vxlan_return_admit_live(const struct airoha_vxlan_return_admission *g)
+{
+ return g->reserved && g->enabled && g->confirmed && g->reply &&
+        g->seen_reply && g->flow_owned && !g->dying && !g->expired &&
+        g->snat && !g->dnat && !g->zone && g->proto == 17;
+}
+static inline bool airoha_vxlan_return_same_lease(const struct airoha_vxlan_return_lease *a,
+                                                const struct airoha_vxlan_return_lease *b)
+{
+ return a->ifindex && a->cookie && a->ifindex == b->ifindex &&
+        a->vni == b->vni && a->epoch == b->epoch && a->cookie == b->cookie;
+}
+static inline bool airoha_vxlan_return_packet_ok(const u8 *p, u32 available,
+                                               u32 len, u32 src, u32 dst,
+                                               u16 sport, u16 dport)
+{
+ return len <= 1500 && available >= 28 && p[8] > 1 &&
+        airoha_vxlan_ipv4_match(p, available, len, src, dst, sport, dport, 17);
+}
+#endif

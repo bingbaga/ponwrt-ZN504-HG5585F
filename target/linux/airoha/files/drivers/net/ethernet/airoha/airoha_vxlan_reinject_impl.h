@@ -58,6 +58,8 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 	unsigned int i, j;
 	int err;
 
+	if (READ_ONCE(v->ret.enabled))
+		return -EBUSY;
 	p->stage = 10;
 	if (profile > 1 || ppe_id > 1 || ppe_id >= eth->soc->num_ppe || !rtnl_trylock())
 		return -EINVAL;
