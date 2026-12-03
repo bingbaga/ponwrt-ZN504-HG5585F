@@ -25,19 +25,19 @@
 
 ## Task1: Policy and lifecycle cache
 
-- [ ] Write RED tests for packet boundaries, flowtable/conntrack admission, lease identity and generation.
-- [ ] Add pure helpers and bounded post-policy candidate cache/observe diagnostics, referenced lifecycle and invalidation.
-- [ ] Verify host suite and exact CCS narrow compilation.
+- [x] Write RED tests for packet boundaries, flowtable/conntrack admission, lease identity and generation.
+- [x] Add pure helpers and bounded post-policy candidate cache/observe diagnostics, referenced lifecycle and invalidation.
+- [x] Verify host suite and exact CCS narrow compilation.
 
 ## Task2: Real injection and owned binding
 
-- [ ] Add NETDEV hooks, bounded skb copy/QDMA wrapper, owned DMA learning and exact BIND readback; no injection in observe mode.
-- [ ] Allow only existing outbound VXLAN template rules in first table while live return mode is active; always permit cleanup callbacks.
-- [ ] Add/review invalidation and fallback counters; run host suite and narrow/full CCS builds.
+- [x] Add NETDEV hooks, bounded skb copy/QDMA wrapper, owned DMA learning and exact BIND readback; no injection in observe mode.
+- [x] Allow only existing outbound VXLAN template rules in first table while live return mode is active; always permit cleanup callbacks.
+- [x] Add/review invalidation and fallback counters; run host suite and narrow/full CCS builds.
 
 ## Task3: Device acceptance
 
-- [ ] Preserve settings flash and validate observe tuples against actual conntrack/NAT/VNI.
-- [ ] Enable live mode and prove real UDP return BIND/LAN delivery/checksum plus initial learning fallback.
-- [ ] Exercise lifecycle and unsupported-profile negatives, then bounded sustained transfer and software fallback.
-- [ ] Record final support matrix and restore a usable image/config/network. Commit/push documentation.
+- [x] Preserve settings flash and validate observe tuples against actual conntrack/NAT/VNI.
+- [x] Enable live mode and prove real UDP return BIND/LAN delivery/checksum plus initial learning fallback.
+- [x] Exercise lifecycle and unsupported-profile negatives, then bounded sustained transfer and software fallback.
+- [x] Record final support matrix and restore a usable image/config/network. Commit/push documentation.

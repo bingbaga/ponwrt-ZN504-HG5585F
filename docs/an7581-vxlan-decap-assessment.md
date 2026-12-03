@@ -669,3 +669,56 @@ ib2 0003e624, data 007f0000, DSA etype 8010
 可写诊断入口已不存在，probe=N，NPU RX恢复Y，parked/reserved/WED fence均0，PON和默认mq已恢复。GPY211C驱动绑定且carrier1，默认路由经199.1，DUT到网关及1.1.1.1各2/2；.44核对源99.179/首跳99.1后到外网3/3。Web根路径200，实际LuCI表单登录及认证后状态页均200。实验规则和TX隔离没有遗留；独立补丁及约束已提交推送。
 
 本轮结束于保留域、CPU专属BIND和固定LAN DNAT硬件路径验证。尚未完成真实VXLAN连接的回程接入、通用flow/conntrack生命周期和长期稳定性验收，生产回程继续软件处理。
+
+
+## 14. 真实 Linux VXLAN 回程接入（实验模式，2026-12-03）
+
+本节更新第13节的历史状态。独立992及新增airoha overlay已接入真实Linux VXLAN解封装后的IPv4 UDP SNAT回程；仍须probe固件冷启动、park_pon和reserve_return，默认普通固件不会自动启用。原生action7解封装未启用，PON/WED/98K隔离仍适用。
+
+### 14.1 数据路径和支持范围
+
+出方向LAN客户端经软件首包、内核flowtable准入后，PPE0执行SNAT及IPv4 VXLAN封装。回方向外层收包、VXLAN查找和解封装仍经过CPU。私有NETDEV ingress在priority-1核对priority0的真实NFT flowtable回复项、引用的conntrack、虚拟设备/VNI和独立epoch；通过后复制完整内层skb，经CPU QDMA提交独占PPE1，由它执行反向NAT、TTL/校验和和DSA LAN输出。
+
+首次学习仅提交一个副本，原报文由软件交付；DMA miss副本消费，不再交付LAN。只有pending候选、完整原报文验证和实际UNB键一致才能创建BIND，完整读回确认后才消费后续原skb。提交失败继续软件。硬件表不直接持有Linux flow指针；每次提交在RCU内重新查表，timeout/oif/CT均核对，成功时刷新flow timeout。删除表后不能仅凭IPS_OFFLOAD继续回注。
+
+当前限制为单个静态nolearning IPv4 VTEP/VNI、default conntrack zone、已确认且seen-reply的UDP SNAT路由连接。非零UDP checksum在CPU完成验证；TCP、IPv6、分片、IPv4 options、GSO、非零mark、VLAN/桥接VXLAN、其他VNI和不兼容规则走软件。流缓存有8项上限；限制不等于芯片规格。
+
+### 14.2 已取得的真实流量证据
+
+测试源为.44的99.179，经99.1的vxsn237，SNAT为10.0.0.2，远端8.20的内层10.10.0.1:40002提供逐包UDP echo。输出端核对序号、长度、内容、源地址/端口、丢包和重复；从driver提交计数和真实PPE BIND联合判定卸载。
+
+- d018版本512B的40秒500pps测试20000/20000、无重复/内容错误，并实际命中PPE回程路径。
+- flowtable删除保留SNAT/策略：3000/3000，回程BIND撤销且软件继续；stop_return：3000/3000，并撤销相关原生出方向封装shadow。
+- CT删除重建会撤销旧引用并重新按NAT端口学习；一次4000包测试丢1包，诊断固件另一轮500包测试丢19包。不能宣称CT删除无损，异步清理期间可能有短暂丢包。
+- 1800B分片500/500和TCP反向约883Mbps均无回程PPE提交增量，验证软件回退；分片早期失败由VXLAN down/up后丢失手工/32路由导致，修正路由后重测。
+- 同内层元组VNI238的8个有效报文由软件交付，237回程提交计数不变。删除237后hook移除，新建ifindex后重新准入，不复用旧lease。
+- 979诊断固件删除LAN邻居时，epoch224→226，原BIND同步变为ffff/stale，随后引用回收；4000/4000、无重复/内容错误，ARP恢复后继续软件。未强制宣称自动重新卸载。
+
+证据在.44的/root/vxlan-return-live/，归档后列出本仓库output路径。历史失败日志保留，不计作通过。
+
+### 14.3 大报文首次学习的DMA分段
+
+979诊断固件1200B payload冷学习800/800全部软件，learn1、bound0；DMA收到2个descriptor，最后一个长度218且内容为payload。完整以太帧1242字节对应1024+218；原hook对每个descriptor单独执行“IP total <= 本descriptor长度”而拒绝首段，尾段也没有Ethernet/IP头。512B payload对应554B单descriptor能BIND；同一已绑定流随后1200B800/800、提交增量800，排除了大包TX本身不能工作的解释。
+
+5747修复只在消费的学习mirror头部使用pending的已验证原IP长度，要求IP total和UDP length精确一致、至少28字节头部、同候选/epoch/CT及实际UNB键。真实skb路径仍要求完整长度和UDP checksum，不把DMA尾段拼成转发报文。host新增分段头部正例及长度、端口、短头、UDP长度、分片负例，RED→GREEN，12项C可执行测试和6项Python通过。CCS窄驱动编译退出0，完整镜像及设备复测结果随后补记。
+
+
+5747完整CCS构建退出0，镜像SHA256 `6bb9def17cb988ba8b57c3a933f3ad943c9b0ed4f0c33476b76c79bd384f1b44`，刷前离机备份 `7089a134df62331889ffef952bd9e2139ddc87863a2d7f7a1652fc61e7510318`。板型、SHA及sysupgrade-T通过，保留配置刷入后30项哈希一致。1200B冷学习800/800、BIND成功；启动后的网络事件撤销了该首轮lease，保留软件交付。等待ARP及启动事件稳定后，另起600秒1000pps测试，期间实际回程BIND和提交计数持续增长；LAN抓包8/8非零UDP校验和有效、TTL63、目标99.179:40001。
+
+作者最终审查还发现退出时共享flow list在PPE锁外删除，可能与尚未注销的notifier或已进入的DMA reader并发。3b226b453f在锁内整体摘链后才于锁外释放CT/netdev引用。执行真实fini函数体的host测试在原实现触发共享链表锁断言，修复后12项C测试及7项Python通过。独立审查任务的传输多次仅送达记录字段，未获得独立审查结果；不能把作者审查报告成独立通过。
+
+
+### 14.4 600秒实际卸载验收
+
+5747固件在邻居与启动事件稳定后，以1200B payload、1000pps持续600秒，发送600000、接收600000，丢包0、重复0、内容/源元组错误0。driver回程sent从180增加到600177，增量599997；learn和bound各增加1，整个窗口第二表34b0反向NAT BIND与第一表360封装BIND持续存在，DMA计数保持4、hw_error/collision/reject为0。开始的3个回复由软件/学习交付，其余回程提交PPE。结束后idle清理撤销lease；stop_return后另测2000/2000软件交付。
+
+这证明本次限定IPv4 UDP profile在10分钟、约9.6Mbps payload负载下稳定运行；没有验证24小时、线速或多租户规模。LAN侧8包pcap均为有效非零UDP校验和、TTL63和正确DNAT地址/端口。证据归档 `output/vxlan-return-live/device-evidence.tgz`，SHA256 `432707f7c7f619f481f6ba4ba53c8e17e05f3616bb8fdfda3dc3d1b3e68e2bfc`，解包记录在 `output/vxlan-return-live/evidence/vxlan-return-live/`，包含历史失败和本次正负例。
+
+
+### 14.5 最终恢复及交付
+
+最终普通镜像构建 `3b226b453f6d.OERqmMPT` 退出0，SHA256 `df4bc00a4ddf867f70df801c0ce0dcb13aeb121a49e16d9d0143c7112dc5783a`；真实CT rootfs364包、Web/LuCI、GPY211C与ABI校验通过。刷前新离机备份SHA256 `1d8903abf16c212d116f69b3f0f3441abdee053fa972a8db945d1b62bfd8e5a1`。板型、镜像SHA、sysupgrade-T通过，默认保留配置刷入后运行 `r43605-3b226b453f`，30项配置哈希一致。
+
+probe=N、NPU RX=Y、return enabled0、parked/reserved/WED fence均0，PON恢复原配置，测试VXLAN设备和nft表已消失。GPY211C驱动绑定、WAN carrier1、默认路由经199.1；DUT到网关/1.1.1.1各2/2，.44确认99.179经99.1后外网3/3。Web根200；未认证LuCI状态页403为登录页，提交实际空密码登录后获得sysauth_http，认证Overview页面200且无登录表单。开发机的测试VXLAN接口、UDP echo和HTTP seed服务已移除。
+
+交付的普通镜像保留实验代码，但回程实验默认关闭，不能与98K NPU RX同时直接开启。需专用probe固件和保留域前置条件。完成的是限定UDP profile的真实CPU解封装后PPE反向NAT/LAN输出，尚不等于原生硬件解封装、通用协议卸载或生产长期稳定性认证。

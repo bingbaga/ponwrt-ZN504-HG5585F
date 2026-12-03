@@ -160,3 +160,19 @@
   resolved LAN neighbour/DSA port and confirmed rule cleanup before reboot.
   A successful CPU-output probe alone does not authorize production LAN
   output, overlapping VXLAN tenants or generic return NAT rules.
+
+- Real Linux VXLAN return integration is an opt-in experiment described in
+  assessment section14. Keep ordinary boot probe-off and retain CPU VXLAN
+  decapsulation. First admission supports one static nolearning IPv4 VTEP,
+  default-zone confirmed UDP SNAT replies and a real live NFT flowtable at
+  ingress priority0; IPS_OFFLOAD alone is insufficient. Preserve per-packet
+  flow/CT/device/VNI/epoch checks and software fallback.
+- A learning mirror can span1024-byte RX descriptors. Only discarded mirror
+  headers may use the pending validated original length; real skb validation
+  must still check full length and UDP checksum. Require exact pending lease
+  and hardware UNB key before BIND, and never retry multiple outstanding
+  learning copies. Retire related forward encapsulation on return teardown.
+- Conntrack deletion tests have shown transient packet loss during asynchronous
+  cleanup; do not claim lossless lifecycle transitions or general production
+  readiness. Keep physical isolation and unsupported-profile negatives in the
+  acceptance record, and distinguish bounded tests from long-term stability.
