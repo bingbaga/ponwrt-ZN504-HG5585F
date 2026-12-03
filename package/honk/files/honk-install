@@ -1,55 +1,152 @@
 #!/bin/sh
 # ==============================================================================
-# Honk 官方静态核心下载助手 (纯开源通用脚本，零私有信息)
+# Honk 官方静态核心下载与升级助手 (支持预发布版本动态探测、SHA-256 校验与原子替换)
 # ==============================================================================
 
-arch=$(uname -m)
-case "$arch" in
-    aarch64|arm64) pkg_arch="aarch64" ;;
-    x86_64|amd64) pkg_arch="x86_64" ;;
-    *) echo "Unsupported architecture: $arch"; exit 1 ;;
-esac
+FALLBACK_TAG="v0.1.0-beta.7"
+API_URL="https://api.github.com/repos/daeuniverse/honk/releases?per_page=10"
 
-TAG="v0.1.0-beta.6"
+detect_arch() {
+	case "$(uname -m)" in
+		aarch64|arm64) echo "aarch64" ;;
+		x86_64|amd64) echo "x86_64" ;;
+		*) return 1 ;;
+	esac
+}
+
+# 从 GitHub Releases 列表（含 prerelease）提取最新可用版本 tag
+fetch_latest_tag() {
+	pkg_arch="$1"
+	json_tmp=$(mktemp /tmp/honk-rel.XXXXXX) || return 1
+	if ! curl -fsSL --connect-timeout 8 -m 15 \
+		-H "Accept: application/vnd.github+json" \
+		-H "User-Agent: ponwrt-honk-install" \
+		"$API_URL" -o "$json_tmp" 2>/dev/null; then
+		rm -f "$json_tmp"
+		return 1
+	fi
+
+	found_tag=""
+	idx=0
+	while [ "$idx" -lt 10 ]; do
+		tag=$(jsonfilter -i "$json_tmp" -e "@[$idx].tag_name" 2>/dev/null) || break
+		[ -n "$tag" ] || break
+		draft=$(jsonfilter -i "$json_tmp" -e "@[$idx].draft" 2>/dev/null)
+		if [ "$draft" != "true" ] && \
+		   echo "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+			tar_expect="honk-core-${tag}-${pkg_arch}-unknown-linux-musl-full.tar.gz"
+			if jsonfilter -i "$json_tmp" -e "@[$idx].assets[*].name" 2>/dev/null | \
+			   grep -qxF "$tar_expect"; then
+				found_tag="$tag"
+				break
+			fi
+		fi
+		idx=$((idx + 1))
+	done
+
+	rm -f "$json_tmp"
+	[ -n "$found_tag" ] || return 1
+	printf '%s\n' "$found_tag"
+}
+
+pkg_arch=$(detect_arch) || {
+	echo "不支持的系统架构: $(uname -m)" >&2
+	exit 1
+}
+
+if [ "${1:-}" = "--print-latest" ]; then
+	fetch_latest_tag "$pkg_arch"
+	exit $?
+fi
+
+TAG="${1:-}"
+if [ -z "$TAG" ]; then
+	if TAG=$(fetch_latest_tag "$pkg_arch"); then
+		echo "检测到最新 Honk 核心版本: ${TAG}"
+	else
+		TAG="$FALLBACK_TAG"
+		echo "提示：访问 GitHub Releases API 失败，回退使用默认版本 ${TAG}。"
+	fi
+fi
+
 TAR_NAME="honk-core-${TAG}-${pkg_arch}-unknown-linux-musl-full.tar.gz"
-TMP_DIR="/tmp/honk_install"
-mkdir -p "$TMP_DIR" /etc/honk
+BASE_URL="https://github.com/daeuniverse/honk/releases/download/${TAG}"
+TMP_DIR="/tmp/honk_install.$$"
+rm -rf "$TMP_DIR"
+mkdir -p "$TMP_DIR" /etc/honk || exit 1
 
-echo "正在下载官方最新 Honk 核心 (${TAG})..."
+cleanup() {
+	rm -rf "$TMP_DIR"
+}
+trap cleanup EXIT HUP INT TERM
+
+echo "正在下载 Honk 核心 (${TAG})..."
 success=0
 for mirror in "https://ghfast.top/" "https://gh-proxy.com/" ""; do
-    url="${mirror}https://github.com/daeuniverse/honk/releases/download/${TAG}/${TAR_NAME}"
-    echo "尝试下载源: ${mirror:-GitHub官方直连} ..."
-    if curl -fsSL --connect-timeout 10 -m 90 "$url" -o "$TMP_DIR/honk.tar.gz"; then
-        success=1
-        break
-    fi
+	url="${mirror}${BASE_URL}/${TAR_NAME}"
+	sum_url="${mirror}${BASE_URL}/SHA256SUMS"
+	echo "尝试下载源: ${mirror:-GitHub官方直连} ..."
+	if curl -fsSL --connect-timeout 10 -m 90 "$url" -o "$TMP_DIR/honk.tar.gz"; then
+		if curl -fsSL --connect-timeout 8 -m 20 "$sum_url" -o "$TMP_DIR/SHA256SUMS" 2>/dev/null; then
+			expected=$(awk -v f="$TAR_NAME" '$2 == f { print $1; exit }' "$TMP_DIR/SHA256SUMS")
+			actual=$(sha256sum "$TMP_DIR/honk.tar.gz" | awk '{ print $1 }')
+			if [ -n "$expected" ] && [ "$expected" != "$actual" ]; then
+				echo "警告：SHA-256 校验不匹配 (${actual} != ${expected})，切换下一个下载源..."
+				rm -f "$TMP_DIR/honk.tar.gz" "$TMP_DIR/SHA256SUMS"
+				continue
+			fi
+			[ -n "$expected" ] && echo "SHA-256 校验通过: ${actual}"
+		fi
+		success=1
+		break
+	fi
 done
 
-if [ "$success" = "1" ] && tar -xzf "$TMP_DIR/honk.tar.gz" -C "$TMP_DIR/"; then
-    core_bin=$(find "$TMP_DIR" -name honk-core -type f | head -n 1)
-    if [ -z "$core_bin" ]; then
-        echo "错误：安装包中未找到 honk-core 可执行文件。"
-        rm -rf "$TMP_DIR"
-        exit 1
-    fi
-    cp -f "$core_bin" /usr/bin/honk-core
-    chmod +x /usr/bin/honk-core
-    ln -sf /usr/bin/honk-core /usr/bin/honk
-    rm -rf "$TMP_DIR"
-    if [ ! -x /usr/bin/honk-core ]; then
-        echo "错误：/usr/bin/honk-core 安装后不可执行。"
-        exit 1
-    fi
-    echo "Honk 核心安装完成！"
-    /usr/bin/honk-core -v 2>/dev/null || /usr/bin/honk-core -h 2>/dev/null | head -n 3
-    if [ -x /etc/init.d/honk ] && pidof honk-core >/dev/null 2>&1; then
-        /etc/init.d/honk restart 2>/dev/null || true
-    else
-        echo "提示：可通过 LuCI（服务 -> Honk 透明代理）或执行 '/etc/init.d/honk start' 启动服务。"
-    fi
-else
-    echo "错误：下载失败，请检查网络连接。"
-    rm -rf "$TMP_DIR"
-    exit 1
+if [ "$success" != "1" ]; then
+	echo "错误：下载失败，请检查网络连接。" >&2
+	exit 1
+fi
+
+if ! tar -xzf "$TMP_DIR/honk.tar.gz" -C "$TMP_DIR/"; then
+	echo "错误：压缩包解压失败。" >&2
+	exit 1
+fi
+
+core_bin=$(find "$TMP_DIR" -name honk-core -type f | head -n 1)
+if [ -z "$core_bin" ]; then
+	echo "错误：安装包中未找到 honk-core 可执行文件。" >&2
+	exit 1
+fi
+
+# 记录替换前是否缺失核心，便于首次在线安装后按需自动拉起服务
+was_missing=0
+[ -x /usr/bin/honk-core ] || was_missing=1
+
+# 先在同目录写入并验证可执行，再 mv 原子替换，避免覆盖运行中二进制产生 ETXTBSY
+NEW_BIN="/usr/bin/.honk-core.new.$$"
+if ! cp -f "$core_bin" "$NEW_BIN" || ! chmod +x "$NEW_BIN"; then
+	rm -f "$NEW_BIN"
+	echo "错误：复制或赋予可执行权限失败。" >&2
+	exit 1
+fi
+
+if ! "$NEW_BIN" -v >/dev/null 2>&1; then
+	rm -f "$NEW_BIN"
+	echo "错误：新版本 honk-core 无法正常执行，已放弃替换。" >&2
+	exit 1
+fi
+
+mv -f "$NEW_BIN" /usr/bin/honk-core
+ln -sf /usr/bin/honk-core /usr/bin/honk
+
+echo "Honk 核心安装完成！"
+/usr/bin/honk-core -v 2>/dev/null || /usr/bin/honk-core -h 2>/dev/null | head -n 3
+if [ -x /etc/init.d/honk ]; then
+	if pidof honk-core >/dev/null 2>&1; then
+		/etc/init.d/honk restart 2>/dev/null || true
+	elif [ "$was_missing" -eq 1 ] && /etc/init.d/honk enabled 2>/dev/null; then
+		/etc/init.d/honk start 2>/dev/null || true
+	else
+		echo "提示：可通过 LuCI（服务 -> Honk 透明代理）或执行 '/etc/init.d/honk start' 启动服务。"
+	fi
 fi

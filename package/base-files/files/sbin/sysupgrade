@@ -328,7 +328,7 @@ create_backup_archive() {
 		fi
 
 		[ $ret -eq 0 ]
-	} | gzip > "${conf_tar:-/proc/self/fd/1}"
+	} | gzip -1 > "${conf_tar:-/proc/self/fd/1}"
 	err=$?
 	set +o pipefail
 
@@ -423,7 +423,49 @@ if [ -n "$CONF_IMAGE" ]; then
 			exit 1
 		;;
 	esac
-	get_image "$CONF_IMAGE" "cat" > "$CONF_TAR"
+fi
+
+if [ "$TEST" -eq 0 ] && [ -z "$_SYSUPGRADE_DAEMON" ] && \
+   [ "$(cat /proc/$PPID/comm 2>/dev/null)" = "rpcd" ]; then
+	# 脱离 rpcd 30 秒同步超时限制，避免保留大体积配置打包时被强杀
+	set --
+	[ "$INTERACTIVE" -eq 1 ] && set -- "$@" -i
+	[ "$SAVE_CONFIG" -eq 0 ] && set -- "$@" -n
+	[ "$SAVE_OVERLAY" -eq 1 ] && [ "$SAVE_OVERLAY_PATH" = "/etc" ] && set -- "$@" -c
+	[ "$SAVE_OVERLAY" -eq 1 ] && [ "$SAVE_OVERLAY_PATH" = "/" ] && set -- "$@" -o
+	[ "$SAVE_PARTITIONS" -eq 0 ] && set -- "$@" -p
+	[ "$ADD_PROVISIONING" -eq 0 ] && set -- "$@" --no-provisioning
+	[ "$SAVE_INSTALLED_PKGS" -eq 1 ] && set -- "$@" -k
+	[ "$SKIP_UNCHANGED" -eq 1 ] && set -- "$@" -u
+	[ "$USE_CURR_PART" -eq 1 ] && set -- "$@" -s
+	[ "$FORCE" -eq 1 ] && set -- "$@" -F
+	[ "$IGNORE_MINOR_COMPAT" -eq 1 ] && set -- "$@" --ignore-minor-compat-version
+	[ -n "$CONF_IMAGE" ] && set -- "$@" -f "$CONF_IMAGE"
+	set -- "$@" "$IMAGE"
+
+	rm -f /tmp/sysupgrade.err /tmp/sysupgrade.err.tmp /tmp/sysupgrade.log /tmp/.sysupgrade_bg.pid
+	/sbin/start-stop-daemon -S -b -p /tmp/.sysupgrade_bg.pid -x /bin/sh -- -c '
+		export _SYSUPGRADE_DAEMON=1
+		rm -f /tmp/.sysupgrade_bg.pid
+		if ! /sbin/sysupgrade "$@" >/tmp/sysupgrade.log 2>&1; then
+			cp -f /tmp/sysupgrade.log /tmp/sysupgrade.err.tmp 2>/dev/null || echo "sysupgrade failed" > /tmp/sysupgrade.err.tmp
+			mv -f /tmp/sysupgrade.err.tmp /tmp/sysupgrade.err
+		fi
+	' sysupgrade_bg "$@"
+	exit $?
+fi
+
+if [ "$TEST" -eq 0 ]; then
+	# 正式升级打包前先停大内存代理核心并落盘状态库、释放页缓存，避免 tmpfs/RAM 拥挤
+	[ -x /etc/init.d/honk ] && /etc/init.d/honk stop >/dev/null 2>&1 || true
+	[ -x /etc/init.d/sing-box ] && /etc/init.d/sing-box stop >/dev/null 2>&1 || true
+	killall -q honk-core honk sing-box 2>/dev/null || true
+	sync
+	echo 3 > /proc/sys/vm/drop_caches 2>/dev/null || true
+fi
+
+if [ -n "$CONF_IMAGE" ]; then
+	[ $TEST -eq 1 ] || get_image "$CONF_IMAGE" "cat" > "$CONF_TAR"
 	export SAVE_CONFIG=1
 elif ask_bool $SAVE_CONFIG "Keep config files over reflash"; then
 	[ $TEST -eq 1 ] || create_backup_archive "$CONF_TAR" || exit

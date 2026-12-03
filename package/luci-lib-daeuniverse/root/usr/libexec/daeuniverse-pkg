@@ -12,6 +12,8 @@ STATE=/tmp/daeuniverse-pkg.json
 LOG=/tmp/daeuniverse-pkg.log
 RC=/tmp/daeuniverse-pkg.rc
 
+HONK_RELEASES_API='https://api.github.com/repos/daeuniverse/honk/releases?per_page=10'
+
 fail() {
 	printf '%s\n' "$*" >&2
 	exit 1
@@ -42,16 +44,210 @@ load_json() {
 	eval "$json_script"
 }
 
+honk_arch() {
+	case "$(uname -m)" in
+		aarch64|arm64) echo "aarch64" ;;
+		x86_64|amd64) echo "x86_64" ;;
+		*) return 1 ;;
+	esac
+}
+
+# 读取当前实机运行的 honk-core 真实版本号（例如 v0.1.0-beta.6 / v0.1.0-beta.7）
+honk_installed_version() {
+	[ -x /usr/bin/honk-core ] || return 1
+	/usr/bin/honk-core -v 2>/dev/null | awk '
+		{
+			for (i = 1; i <= NF; i++) {
+				if ($i ~ /^v?[0-9]+\.[0-9]+\.[0-9]+/) {
+					v = $i
+					if (v !~ /^v/) v = "v" v
+					print v
+					exit
+				}
+			}
+		}
+	'
+}
+
+# 从 GitHub Releases API 抓取最新的有效正式/预发布版本 tag（跳过 draft 与 debug 标签）
+honk_latest_release() {
+	arch=$(honk_arch) || return 1
+	json_tmp=$(mktemp /tmp/daeuniverse-honk-rel.XXXXXX) || return 1
+	if ! /usr/bin/timeout --signal=TERM --kill-after=3 10 \
+		curl -fsSL --connect-timeout 6 -m 10 \
+		-H "Accept: application/vnd.github+json" \
+		-H "User-Agent: ponwrt-daeuniverse-pkg" \
+		"$HONK_RELEASES_API" -o "$json_tmp" 2>/dev/null; then
+		rm -f "$json_tmp"
+		return 1
+	fi
+
+	found_tag=""
+	idx=0
+	while [ "$idx" -lt 10 ]; do
+		tag=$(jsonfilter -i "$json_tmp" -e "@[$idx].tag_name" 2>/dev/null) || break
+		[ -n "$tag" ] || break
+		draft=$(jsonfilter -i "$json_tmp" -e "@[$idx].draft" 2>/dev/null)
+		if [ "$draft" != "true" ] && \
+		   echo "$tag" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+			asset="honk-core-${tag}-${arch}-unknown-linux-musl-full.tar.gz"
+			if jsonfilter -i "$json_tmp" -e "@[$idx].assets[*].name" 2>/dev/null | \
+			   grep -qxF "$asset"; then
+				found_tag="$tag"
+				break
+			fi
+		fi
+		idx=$((idx + 1))
+	done
+
+	rm -f "$json_tmp"
+	[ -n "$found_tag" ] || return 1
+	printf '%s\n' "$found_tag"
+}
+
+# 标准 SemVer + Prerelease 比较：仅当 $2 > $1 时返回 0，否则返回 1
+honk_version_gt() {
+	awk -v a="$1" -v b="$2" '
+	function strip_v(s) {
+		sub(/^[vV]/, "", s)
+		sub(/\+.*$/, "", s)
+		sub(/-r[0-9]+$/, "", s)
+		gsub(/_/, "-", s)
+		return s
+	}
+	function norm_pre(s,    out, i, c, prev) {
+		out = ""; prev = ""
+		for (i = 1; i <= length(s); i++) {
+			c = substr(s, i, 1)
+			if (prev ~ /[A-Za-z]/ && c ~ /[0-9]/)
+				out = out "."
+			out = out c; prev = c
+		}
+		return out
+	}
+	function split_ver(s, out,    dash, core, pre, n, i) {
+		dash = index(s, "-")
+		if (dash > 0) {
+			core = substr(s, 1, dash - 1)
+			pre = norm_pre(substr(s, dash + 1))
+		} else {
+			core = s
+			pre = ""
+		}
+		n = split(core, out, ".")
+		for (i = n + 1; i <= 3; i++) out[i] = 0
+		out["pre"] = pre
+	}
+	function cmp_pre(pa, pb,    aa, ab, na, nb, maxn, i, xa, xb, ua, ub) {
+		if (pa == pb) return 0
+		if (pa == "") return 1
+		if (pb == "") return -1
+		na = split(pa, aa, ".")
+		nb = split(pb, ab, ".")
+		maxn = (na > nb) ? na : nb
+		for (i = 1; i <= maxn; i++) {
+			if (i > na) return -1
+			if (i > nb) return 1
+			xa = aa[i]; xb = ab[i]
+			if (xa == xb) continue
+			ua = (xa ~ /^[0-9]+$/)
+			ub = (xb ~ /^[0-9]+$/)
+			if (ua && ub)
+				return ((xa + 0) > (xb + 0)) ? 1 : -1
+			if (ua != ub)
+				return ua ? -1 : 1
+			return (xa > xb) ? 1 : -1
+		}
+		return 0
+	}
+	BEGIN {
+		sa = strip_v(a); sb = strip_v(b)
+		if (sa == "" && sb != "") exit 0
+		if (sb == "") exit 1
+		split_ver(sa, va); split_ver(sb, vb)
+		for (i = 1; i <= 3; i++) {
+			if ((vb[i] + 0) > (va[i] + 0)) exit 0
+			if ((vb[i] + 0) < (va[i] + 0)) exit 1
+		}
+		c = cmp_pre(va["pre"], vb["pre"])
+		exit (c < 0 ? 0 : 1)
+	}'
+}
+
+args_contain() {
+	target="$1"
+	shift
+	for arg in "$@"; do
+		[ "$arg" = "$target" ] && return 0
+	done
+	return 1
+}
+
+# 将数组 JSON 中的指定包名替换为给定版本，可选在缺失时追加
+upsert_pkg_version_in_array() {
+	arr_json="$1"
+	pkg_name="$2"
+	pkg_ver="$3"
+	append_missing="$4"
+
+	load_json "{\"items\":$arr_json}" || return 1
+	json_get_keys keys items
+	json_select items
+
+	out_items=""
+	found=0
+	for k in $keys; do
+		json_select "$k"
+		json_get_var n name
+		json_get_var v version
+		json_select ..
+		if [ "$n" = "$pkg_name" ]; then
+			v="$pkg_ver"
+			found=1
+		fi
+		# 使用 jshn 转义单项对象，防止特殊字符破坏 JSON 格式
+		entry=$(
+			json_init
+			json_add_string name "$n"
+			json_add_string version "$v"
+			json_dump
+		)
+		out_items="${out_items:+${out_items},}${entry}"
+	done
+
+	if [ "$found" -eq 0 ] && [ "$append_missing" = "1" ]; then
+		entry=$(
+			json_init
+			json_add_string name "$pkg_name"
+			json_add_string version "$pkg_ver"
+			json_dump
+		)
+		out_items="${out_items:+${out_items},}${entry}"
+	fi
+
+	printf '[%s]\n' "$out_items"
+}
+
 query_installed() {
-	/usr/bin/apk --interactive=no --progress=no query --network=no \
-		--installed --from installed --fields name,version --format json "$@"
+	raw=$(/usr/bin/apk --interactive=no --progress=no query --network=no \
+		--installed --from installed --fields name,version --format json "$@") || return $?
+	if args_contain "honk" "$@"; then
+		cur_ver=$(honk_installed_version || true)
+		if [ -n "$cur_ver" ]; then
+			raw=$(upsert_pkg_version_in_array "$raw" "honk" "$cur_ver" 0) || return 1
+		else
+			raw=$(upsert_pkg_version_in_array "$raw" "honk" "not-installed" 0) || return 1
+		fi
+	fi
+	printf '%s\n' "$raw"
 }
 
 check_updates() {
 	# A bad repository must not hide upgrades from the indexes that did refresh.
 	# OpenWrt 25.12 configures rpcd's execution timeout to 30 seconds.
+	# Reserve 14s for apk update + 10s for GitHub Releases check so total stays <30s.
 	warning=
-	update_output=$(/usr/bin/timeout --signal=TERM --kill-after=5 20 \
+	update_output=$(/usr/bin/timeout --signal=TERM --kill-after=3 14 \
 		/usr/bin/apk --interactive=no --progress=no update 2>&1)
 	update_code=$?
 	if [ "$update_code" -ne 0 ]; then
@@ -61,6 +257,20 @@ $update_output"
 	fi
 	packages=$(/usr/bin/apk --interactive=no --progress=no query --network=no \
 		--upgradable --fields name,version --format json "$@") || return $?
+
+	if args_contain "honk" "$@" && { [ -x /usr/bin/honk-core ] || [ -x /usr/bin/honk-install ]; }; then
+		cur_ver=$(honk_installed_version || true)
+		if latest_tag=$(honk_latest_release); then
+			if [ -z "$cur_ver" ] || honk_version_gt "$cur_ver" "$latest_tag"; then
+				packages=$(upsert_pkg_version_in_array "$packages" "honk" "$latest_tag" 1) || fail 'Invalid apk query response.'
+			fi
+		else
+			honk_warn="GitHub Releases check failed for honk-core."
+			warning="${warning:+${warning}
+}${honk_warn}"
+		fi
+	fi
+
 	load_json "{\"packages\":$packages}" || fail 'Invalid apk query response.'
 	json_add_string warning "$warning"
 	json_dump
@@ -171,13 +381,33 @@ upgrade() {
 	fi
 	rm -f "$RC" || fail 'Unable to reset the upgrade result.'
 
-	# Redirect all rpcd pipes before forking apk. Descriptor 9 stays inherited,
+	# 将 honk-core 在线升级与其余 apk 包拆分处理
+	upgrade_honk=0
+	apk_pkgs=""
+	for package in "$@"; do
+		if [ "$app" = "honk" ] && [ "$package" = "honk" ] && [ -x /usr/bin/honk-install ]; then
+			upgrade_honk=1
+		else
+			apk_pkgs="${apk_pkgs:+${apk_pkgs} }${package}"
+		fi
+	done
+
+	# Redirect all rpcd pipes before forking worker. Descriptor 9 stays inherited,
 	# so another tab cannot start a transaction while this worker is alive.
 	(
 		trap '' HUP
-		/usr/bin/apk --interactive=no --progress=no upgrade "$@"
-		code=$?
-		[ "$code" -ne 0 ] || reload_assets "$app" "$@"
+		code=0
+		if [ "$upgrade_honk" -eq 1 ]; then
+			/usr/bin/honk-install
+			code=$?
+		fi
+		if [ "$code" -eq 0 ] && [ -n "$apk_pkgs" ]; then
+			# shellcheck disable=SC2086
+			/usr/bin/apk --interactive=no --progress=no upgrade $apk_pkgs
+			code=$?
+			# shellcheck disable=SC2086
+			[ "$code" -ne 0 ] || reload_assets "$app" $apk_pkgs
+		fi
 		write_result "$code"
 	) </dev/null >>"$LOG" 2>&1 &
 	exec 9>&-

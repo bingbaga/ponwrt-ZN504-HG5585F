@@ -23,6 +23,7 @@ on:
     paths:
       - 'configs/**'
       - 'files/**'
+      - 'patches/**'
       - 'scripts/**'
       - 'target/**'
       - 'package/**'
@@ -34,7 +35,9 @@ concurrency:
 
 env:
   CCACHE_COMPILERCHECK: '%compiler% -dumpmachine; %compiler% -dumpversion'
-  CCACHE_MAXSIZE: 5G
+  CCACHE_MAXSIZE: 4G
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  BUILD_CACHE_PREFIX: ponwrt-build-zn504
 
 jobs:
   build:
@@ -43,10 +46,21 @@ jobs:
     timeout-minutes: 360
     permissions:
       contents: write
+      actions: write   # 供 cache-rollover 删除旧缓存
+
+    outputs:
+      cache_prefix: ${{ steps.cache-meta.outputs.prefix }}
+      cache_key: ${{ steps.cache-meta.outputs.key }}
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Compute build cache key
+        id: cache-meta
+        run: |
+          echo "prefix=${BUILD_CACHE_PREFIX}" >> "$GITHUB_OUTPUT"
+          echo "key=${BUILD_CACHE_PREFIX}-${{ github.sha }}-${{ hashFiles('configs/*.config', 'feeds.conf.default') }}" >> "$GITHUB_OUTPUT"
 
       - name: Free build space
         run: |
@@ -75,14 +89,6 @@ jobs:
           done
           exit 1
 
-      - name: Cache downloads
-        uses: actions/cache@v4
-        with:
-          path: dl
-          key: ponwrt-dl-zn504-${{ hashFiles('feeds.conf.default', 'configs/*.config') }}
-          restore-keys: |
-            ponwrt-dl-zn504-
-
       - name: Update and install feeds
         run: |
           ./scripts/feeds update -a
@@ -92,15 +98,30 @@ jobs:
         run: |
           bash ./scripts/customize.sh
 
-      - name: Restore compiler ccache
+      - name: Restore Build Cache
+        id: cache-restore
         if: (github.event.inputs.cache_mode || '使用缓存') != '不使用缓存'
         uses: actions/cache/restore@v4
         with:
-          path: .ccache
-          key: ponwrt-ccache-zn504-${{ hashFiles('configs/*.config') }}-${{ github.sha }}
+          path: |
+            .ccache
+            staging_dir/host*
+            staging_dir/tool*
+          key: ${{ steps.cache-meta.outputs.key }}
           restore-keys: |
-            ponwrt-ccache-zn504-${{ hashFiles('configs/*.config') }}-
-            ponwrt-ccache-zn504-
+            ${{ env.BUILD_CACHE_PREFIX }}-
+
+      - name: Prepare Restored Build Cache
+        if: (github.event.inputs.cache_mode || '使用缓存') != '不使用缓存' && steps.cache-restore.outputs.cache-matched-key != ''
+        run: |
+          # 刷新 host/tool 工具链 stamp 时间戳，避免 make 把已编译工具判定为过期
+          find ./staging_dir -type d -name "stamp" -not -path "*target*" | while read -r DIR; do
+            find "$DIR" -type f -exec touch {} +
+          done
+          # tmp/.build 告知 OpenWrt 构建系统已完成过一轮构建
+          mkdir -p ./tmp
+          echo "1" > ./tmp/.build
+          echo "restored build cache: ${{ steps.cache-restore.outputs.cache-matched-key }}"
 
       - name: Configure for ZN504XG-D
         run: |
@@ -118,22 +139,32 @@ jobs:
       - name: Download package sources
         run: make download -j"$(nproc)"
 
+      - name: Clear ccache for full recompile
+        if: github.event.inputs.cache_mode == '重新编译'
+        run: |
+          # 保留已恢复的 host/tool 工具链，仅清空 .ccache 强制重编所有 .o
+          [ -x staging_dir/host/bin/ccache ] && staging_dir/host/bin/ccache -C || true
+          echo "ccache cleared: toolchain cache kept, object cache dropped"
+
       - name: Compile firmware
         run: |
-          [ -x staging_dir/host/bin/ccache ] && CCACHE_DIR=$PWD/.ccache staging_dir/host/bin/ccache -z || true
+          [ -x staging_dir/host/bin/ccache ] && staging_dir/host/bin/ccache -z || true
           make -j"$(nproc)" || make -j1 V=s
 
-      - name: Save compiler ccache
-        if: always() && ((github.event.inputs.cache_mode || '使用缓存') != '不使用缓存')
+      - name: Save Build Cache
+        if: success() && (github.event.inputs.cache_mode || '使用缓存') != '不使用缓存' && steps.cache-restore.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: .ccache
-          key: ponwrt-ccache-zn504-${{ hashFiles('configs/*.config') }}-${{ github.sha }}
+          path: |
+            .ccache
+            staging_dir/host*
+            staging_dir/tool*
+          key: ${{ steps.cache-meta.outputs.key }}
 
       - name: Show compiler cache statistics
-        if: always() && ((github.event.inputs.cache_mode || '使用缓存') != '不使用缓存')
+        if: always() && (github.event.inputs.cache_mode || '使用缓存') != '不使用缓存'
         run: |
-          [ -x staging_dir/host/bin/ccache ] && CCACHE_DIR=$PWD/.ccache staging_dir/host/bin/ccache -s || true
+          [ -x staging_dir/host/bin/ccache ] && staging_dir/host/bin/ccache -s || true
 
       - name: Organize output files
         run: |
@@ -163,24 +194,26 @@ jobs:
           echo "release_tag=${TAG}" >> $GITHUB_OUTPUT
           echo "release_name=PonWrt HG5585F & ZN504XG-D 聚合增强固件 [Wi-Fi WED/NPU] (${TAG})" >> $GITHUB_OUTPUT
           cat << 'RN_EOF' > release_notes.md
-          ## 相比上一版（v2026.12.01-1703）的更新说明
+          ## 相比上一版（v2026.12.02-1801）的更新说明
 
           > [!NOTE]
-          > 本版本保持 **WED v1 TX + MT7916 98K NPU RX（双核快路径）+ `honk-core`** 全开，仅包含实机压测验证过的运行时调优与 LuCI 显示修正。
-          > 如需排障或 A/B 对比，仍可通过 `/etc/modules.d/mt7915e` 免重刷调整 `npu_enable=0`、`npu_fast_flag=0` 或 `wed_red_enable=0`。
+          > 本版本继续保持 **WED v1 TX + MT7916 98K NPU RX（双核快路径）+ `honk` 运行时框架与 LuCI 插件** 全保留，取消固件内置 `honk-core` 二进制以减小固件体积。
+          > **从 `v2026.12.02-1801` 升级提醒**：由于 `1801` 将 `honk-core` 内置在 `/rom` 且未加入升级保留清单，升入本版开机后请在 **LuCI（服务 → Honk → 检查更新）一键安装**或 SSH 执行 `honk-install` 下载最新核心（安装完成后会自动按需拉起已启用的服务，此后后续版本升级均自动保留 `/usr/bin/honk*`）。
 
-          ### 1. 修复 5GHz NPU RX 与 `mt76-tx` 撞核 CPU3（`/usr/libexec/ponwrt-net-tuning.sh`）
-          - 上一版将 5GHz `mt7915-npu-rx` 硬中断绑在 CPU3，与 `mt7916-cpu-affinity.sh` 固定在 CPU3 的 `mt76-tx` 发包线程争抢，导致路由器本机 5GHz 下载被压在约 `491 Mbps`。
-          - 重新排布为四核零冲突：`CPU0`（`mt7915e`/WED1 + 2.4G NPU RX + PON）、`CPU1`（`airoha_eth.0` + `airoha_eth.4`）、`CPU2`（5GHz NPU RX 独占）、`CPU3`（`mt76-tx` 独占）。
-          - 实测（5 流 iperf3，同位置）：路由器本机 5GHz 下载 `491` → `988~1046 Mbps`。
+          ### 1. 取消固件内置 `honk-core`，保留完整依赖与 LuCI（`honk` 动态核心模式）
+          - **变更内容**：移除 `package/honk` 编译期对 `honk-core` 二进制的打包，固件本身不再内置 ~32 MB 的 `honk-core` 可执行文件，大幅缩减 squashfs 镜像体积。
+          - **完整保留**：保留全部 eBPF/Netfilter 运行时依赖内核模块（`kmod-veth`、`kmod-sched-bpf`、`kmod-nft-queue`、`kmod-nfnetlink-queue`、`bpftool-minimal`、`v2ray-geoip`/`geosite`、`curl`、`ca-bundle`）、`honk.init`、`config.dae`、`honk-install`、`sb-honk`、`luci-app-honk` 与 `luci-lib-daeuniverse`。
+          - **体验与升级完善**：
+            - 恢复 `/lib/upgrade/keep.d/honk`、`sysupgrade.conf` 与 `99-custom-settings` 中的 `/usr/bin/honk`、`/usr/bin/honk-core` 保留规则；
+            - 优化 `/usr/libexec/daeuniverse-pkg` 在核心未安装时明确显示 `not-installed` 并支持通过 LuCI「检查更新」一键下载安装官方最新预发布/正式版（含 SHA-256 校验与原子替换）；
+            - 增强 `/usr/bin/honk-install`：首次在线安装完成后若 `/etc/init.d/honk` 已设为开机自启，则自动启动服务。
 
-          ### 2. 仅为 `phy1-ap0` 开启 RPS/RFS
-          - 98K NPU 回送给系统处理的 5GHz 软转发包（去本机、代理接管等）由 CPU2 单核收包，改为对 `phy1-ap0` 设置 `rps_cpus=3`、`rps_flow_cnt=4096`，并将 `net.core.rps_sock_flow_entries` 设为 `4096`，分摊到 CPU0/CPU1；其余接口仍保持 `rps_cpus=0`，不影响 PPE/WED 硬件转发路径。
-          - 实测：路由器本机 5GHz 上传 `338` → `558 Mbps`。
+          ### 2. 修复 LuCI 将无线接口开机丢弃混算为「Wi-Fi NPU 丢包」误报（`luci-app-airoha-npu`）
+          - **根因**：此前 `luci.airoha_npu` 的 `getFrameEngine` 将 `npu_rx` 错误与所有 `iw dev` 无线接口的 `rx_dropped + tx_dropped` 直接相加为 `wifi.drops`，导致无在线终端的 2.4G 接口（`phy0-ap0`）刚入桥时产生的 `tx_dropped=2` 无害计数在页面上被标红显示为 NPU 丢包。
+          - **修复**：将真正的 NPU RX 错误（`invalid_desc` / `alloc_fail` / `short_frame`）与无线网口统计拆分为独立的 `drops` 与 `iface_drops`；仅在发生真实 NPU RX 错误或无线接口丢弃持续增长时标红告警，静态历史接口计数以低调灰色「接口丢弃」单独展示。
 
-          ### 3. 修正 LuCI「CDM4 / WDMA 丢包」误报（`luci-app-airoha-npu`）
-          - 98K NPU 运行时，未命中 PPE 硬件流表的 Wi-Fi 上行包由 NPU 直接交给系统，FE 同时在 PSE P7 (CDM4) 释放查表副本并累加 `0x1fb5013c`。该计数与 Wi-Fi 接口 `rx_packets` 一一对应，属于正常回送，并非丢包。
-          - 状态页改为将其显示为灰色的「NPU 回送」，真实丢包改为取自 `npu_rx` 的描述符错误/分配失败/短帧计数与 Wi-Fi 接口 `rx_dropped`/`tx_dropped`，仅在大于 0 时以红色「丢包」显示；NPU 未启用时保持原有 P7 丢包显示。
+          ### 3. 延续既有核心特性与修复
+          - 继续包含：Wi-Fi IPv6 WED `smac_id` 与桥接 5 元组源 MAC 根修（内核补丁 `996`）、Web 端保留配置 `sysupgrade` 后台解耦与真实下线重连修复（`flash.js`）、LuCI「Honk → 检查更新」GitHub Releases 动态检测（兼容 prerelease）。
           RN_EOF
           sed -i 's/^          //' release_notes.md
 
@@ -195,3 +228,47 @@ jobs:
           prerelease: false
           body_path: release_notes.md
           files: output/*
+
+  cache-rollover:
+    name: Roll build cache generations
+    needs: build
+    if: always() && needs.build.result == 'success' && (github.event.inputs.cache_mode || '使用缓存') != '不使用缓存'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    concurrency:
+      group: ponwrt-cache-rollover-${{ github.ref }}-${{ needs.build.outputs.cache_prefix }}
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+
+    steps:
+      - name: Roll build cache
+        env:
+          BUILD_CACHE_PREFIX: ${{ needs.build.outputs.cache_prefix }}
+          BUILD_CACHE_KEY: ${{ needs.build.outputs.cache_key }}
+        run: |
+          set -euo pipefail
+
+          # 仅当本次缓存已成功写入时才轮转，避免旧缓存已删而新缓存未存
+          CURRENT=$(gh cache list --repo "$GH_REPO" --key "$BUILD_CACHE_KEY" \
+            --ref "$GITHUB_REF" --limit 100 --json key --jq '.[].key')
+
+          if ! grep -qxF "$BUILD_CACHE_KEY" <<< "$CURRENT"; then
+            echo "skip cache rollover: current cache is not available yet"
+            exit 0
+          fi
+
+          # 删除同前缀下的旧世代缓存，只保留当前 key
+          gh cache list --repo "$GH_REPO" --key "$BUILD_CACHE_PREFIX-" \
+            --ref "$GITHUB_REF" --limit 100 --json id,key \
+            --jq '.[] | [.id, .key] | @tsv' |
+            while IFS=$'\t' read -r CACHE_ID CACHE_KEY; do
+              [ -n "$CACHE_ID" ] || continue
+              [ "$CACHE_KEY" = "$BUILD_CACHE_KEY" ] && continue
+              gh cache delete "$CACHE_ID" --repo "$GH_REPO" ||
+                echo "warning: failed to delete cache $CACHE_ID ($CACHE_KEY)"
+            done
+
+          echo "cache rollover done, kept: $BUILD_CACHE_KEY"

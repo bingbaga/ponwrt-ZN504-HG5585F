@@ -59,6 +59,17 @@ routing {
     fallback: direct
 }
 
+# Optional in honk v0.1.0-beta.7+: cron-scheduled geodata updates with SHA-256 verification.
+# Requires a state db (--store db); otherwise supply explicit geosite/geoip URLs.
+# assets {
+#     geodata {
+#         route: direct
+#         auto_update: true
+#         cron: '0 3 * * *'
+#         checksum: true
+#     }
+# }
+
 experimental {
     # Clash-compatible API (optional; served on loopback only). The embedded
     # doona UI uses the native API below.

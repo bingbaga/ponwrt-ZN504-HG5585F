@@ -9,41 +9,49 @@
 [![Kernel](https://img.shields.io/badge/Kernel-Linux%206.18-informational?style=flat-square)](https://github.com/wuziwei/ponwrt-ZN504-HG5585F)
 [![License](https://img.shields.io/badge/License-GPL--2.0-orange?style=flat-square)](LICENSE)
 
-本项目基于上游 [PonWrt](https://github.com/pbs05/ponwrt)（ImmortalWrt / Linux `6.18`），针对采用 **达发 Airoha AN7581 (4核 Cortex-A53 @ 1.2GHz + 8核 RISC-V NPU)** 主控的双旗舰机型进行深度工程化定制、硬件驱动加速与内核网络栈增强：
+本项目基于上游 [PonWrt](https://github.com/pbs05/ponwrt)（ImmortalWrt / Linux `6.18`），针对采用 **达发 Airoha AN7581 (4核 Cortex-A53 @ 1.2GHz + 8核 RISC-V NPU)** 主控的系列旗舰光猫进行深度工程化定制、硬件驱动加速与内核网络栈增强：
 * **兆能 ZN504XG-D (`znxt_zn504xg-d`)**：纯有线 2.5G 高性能光猫（EN8811H 2.5G 网口 + 3×千兆）；
-* **烽火 HG5585F 电信版 (`fiberhome_hg5585f-ct`)**：带 Wi-Fi 6 光猫（Airoha AN7581 + MT7916D DBDC AX3000 + 4核中断亲和智能调度，标准原生 USB 2.0 硬件配置）。
+* **烽火 HG5585F 电信版 (`fiberhome_hg5585f-ct`) / 联通版 (`fiberhome_hg5585f-cu`)**：带 Wi-Fi 6 光猫（Airoha AN7581 + MT7916D DBDC AX3000），已全面启用 **AN7581 WED v1 TX + MT7916 98K NPU RX 双核硬件加速栈** 与四核零冲突中断调度，完整保留原生 USB 2.0 硬件支持。
 
-每次发布均**同时自动化编译并提供两款机型的固件包**！
+每次发布均**同时自动化编译并提供三款机型的全部 Sysupgrade / Recovery 固件包（共 6 个镜像 + SHA256 校验）**！
 
 ---
 
 ## 📢 最新版本核心更新动态 (Changelog)
 
-### 🌟 v2026.11.20-0146（相比前一版本 v2026.11.19-0827 的核心变化）
+### 🌟 v2026.12.02-1331（98K NPU 5GHz 上行死锁根治版）
 
-1. **彻底根除微信朋友圈与国内 CDN 图片/视频转圈卡顿（网络乱序与缓冲瓶颈双重根治）**：
-   - **全面关闭多层虚拟网卡的跨核软 RPS（`rps_cpus = 0`）**：彻底停用在多层虚拟接口（`pon0 -> pon0.41 -> pppoe-wan -> br-lan`）上开启的跨核软 RPS，消除跨 CPU 核心调度引发的 IPI 锁争用与 TCP 严重乱序重传，流量交由底层硬件 PPE 芯片直转；
-   - **PPPoE 发送队列深度扩容（`txqueuelen 5000`）**：修复了上游 ppp 接口默认发送队列仅为 `3` 的严重缺陷，防止在大吞吐下行或突发小包时发送队列瞬时打满导致的 ACK 丢包与卡顿；
-   - **精细化双栈 TCP MSS 自动钳制（IPv4 1452 / IPv6 1412）**：预置 `99-mss-clamp.nft` 规则，针对 PPPoE 的 8 字节封装开销，精确将 IPv4 MSS 钳制至 1452、IPv6 MSS 钳制至 1412，从根源消除移动端访问微信朋友圈图片/视频及各类国内 CDN 时因 IPv6 PMTU 黑洞导致的长时间转圈等待。
+1. **启用 EN7581 TDMA (PSE Port 7) 共享缓冲池（内核补丁 `948`）**：
+   - 新增 `target/linux/airoha/patches-6.18/948-net-airoha-enable-tdma-pse-share-buffer.patch`，在 `airoha_fe_init()` 中清零 `REG_FE_PSE_FC_CFG (0x0098)` 的 `BIT(23)`（`0x00E102EB` → `0x006102EB`），允许 PSE Port 7（CDM4/TDMA）在突发时借用 PSE 共享缓冲池。
+2. **98K NPU 固件 TDMA1 硬件互斥锁与双边界护栏微补丁（`airoha-en7581-mt7916-npu-firmware` `PKG_RELEASE:=3`）**：
+   - 新增 [patch_tdma_lock.py](package/firmware/airoha-en7581-mt7916-npu-firmware/patch_tdma_lock.py)，为内置 `en7581_MT7916_npu_rv32.bin` 注入 `0x8403f000` / `0x8403f088` 微补丁：
+     - 使用空闲硬件互斥锁 `lock_id=10` 串行化 Core 0 / Core 1 / Core 2 对 `tdma_tx_enq (0x8400a82e)` 的并发写入，根治多核无锁写破坏 `TDMA1` 描述符环导致的 `PSE Port 7 IQ=128` 死锁；
+     - 在入队前拦截越界 `pkt_idx >= 3000`（跳过 `pkt_free()` 防毒化包池）与非法包长 `len == 0 || len > 2047`（拦截 16-bit 无符号下溢畸形帧）；
+     - 在写完描述符后、写 `TDMA1_CTX (0x1fb50818)` 门铃前插入跨总线 `fence iorw, iorw`，消除乱序风险。
 
-2. **CPU 调度策略优化（默认动态按需 `ondemand`）**：
-   - 将 CPUFreq 默认调频策略重置并固化为 **`ondemand`**（上跳门限 75%），在网络空闲待机时智能降频降温节能，在瞬时突发或大流量并发时毫秒级拉满 1.2GHz 四核性能，兼顾日常低发热与极速响应，杜绝硬锁性能模式带来的设备积热。
+### 🚀 v2026.12.01-2046（四核零冲突调度与 NPU 状态看板修正）
 
-3. **系统内存架构重塑与高并发防 OOM 机制**：
-   - **集成 ZRAM 压缩内存交换（`kmod-zram` + `zram-swap`）**：为 512MB 内存设备引入快速内存压缩置换机制，平抑并发多任务与高负载时的瞬时内存峰值；
-   - **光猫核心守护进程 `airoha-pond` 注入 OOM 豁免保护**：为关键的 PON 认证与测距守护进程配置 `oom_score_adj = -1000`，杜绝在极端高并发内存压力下因 Linux 内核 OOM Killer 误杀 PON 核心引发的整机断网；
-   - **调优默认套接字缓冲区与 Go 运行时内存限制**：
-     - 修复 `rmem_default` 与 `wmem_default` 设为 2MB 导致的常驻内存浪费陷阱，回归平衡的 256KB 初始缓冲（最大缓冲维持 16MB 满血带宽能力）；
-     - 为 `tailscaled` 预设 `GOMEMLIMIT=48MiB` 与 `GOGC=50`，抑制 Go 运行时堆内存扩张；
-     - 调优 `rtp2httpd` 组播代理（单 worker + 512KB UDP 缓冲），实现 IPTV 零拷贝秒开同时内存常驻降至最低；
-   - **完整保留原生 USB 2.0 存储协议栈与驱动**：保持 USB 存储、文件系统与挂载机制完备可用。
+1. **彻底消除 5GHz NPU RX 与 `mt76-tx` 撞核 CPU3**：
+   - 四核零冲突分配：`CPU0`（`mt7915e`/WED1 + 2.4G NPU RX + PON）、`CPU1`（`airoha_eth.0` + `airoha_eth.4`）、`CPU2`（5GHz NPU RX 独占）、`CPU3`（`mt76-tx` 独占），实测路由器本机 5GHz 下载 `491` → `988~1046 Mbps`。
+2. **仅为 `phy1-ap0` 精准启用 RPS/RFS**：
+   - 对 `phy1-ap0` 配置 `rps_cpus=3`、`rps_flow_cnt=4096` 与全局 `rps_sock_flow_entries=4096` 分摊未硬件卸载的 NPU 回送流量至 CPU0/CPU1，实测路由器本机 5GHz 上传 `338` → `558 Mbps`；其余接口继续保持 `rps_cpus=0` 不扰动 PPE 硬件直转。
+3. **修正 `luci-app-airoha-npu`「CDM4 / WDMA 丢包」误报**：
+   - 将未命中 PPE 流表时 FE 正常释放副本累加的 `0x1fb5013c` 计数改为灰色「NPU 回送」，真实丢包仅在 `npu_rx` 错误/短帧或接口 `dropped > 0` 时红色高亮。
 
-4. **透明代理核心解耦与按需动态拉取架构**：
-   - **解耦 30MB `honk-core` 静态二进制**：从 SquashFS 只读 ROM 中移出庞大的静态二进制，大幅缩减固件体积（解压缩后等效释放近 100MB Flash 空间）；
-   - **官方提供通用安装助手 `honk-install`**：固件内置原生 eBPF CO-RE 运行时环境、内核模块与 procd 服务框架，用户态核心可通过 `honk-install` 按需在线安装或升级，并自动加入 `/etc/sysupgrade.conf` 系统升级白名单，后续固件无缝保留。
+### ⚡ v2026.12.01-1703（Wi-Fi WED v1 TX + 98K NPU RX 双核硬件加速并入主线）
 
-5. **构建流水线与无线协议栈依赖冲突修复**：
-   - 彻底修复 `configs/release.config` 中 `hostapd-openssl` 与目标机型 Profile 声明的 `wpad-openssl` 产生的 apk 虚拟包依赖冲突，构建流水线 100% 顺畅出包，确保全功能 WPA3 与 802.11r/k/v 漫游特性完整可用。
+1. **98K NPU 5GHz 双核快路径与 Cacheable RX 页根修（`mt76` 补丁 `134`/`135`）**：
+   - 默认发送 `WLAN_FUNC_SET_WAIT_FAST_FLAG=1`（`npu_fast_flag=1`）激活 Core 2 双核流水线与 3200 槽 SRAM 环，并将 2 MiB Non-Cacheable 一致性内存替换为逐描述符 Cacheable `GFP_DMA32` 页 + `dma_sync_single_for_{cpu,device}()`。
+2. **免重刷调优参数与全量 HWF 缓冲恢复**：
+   - 新增 `wed_red_enable`（默认 `1`）可配合 `wed_enable` / `npu_enable` / `npu_fast_flag` 在 `/etc/modules.d/mt7915e` 免重刷切换；恢复 `an7581.dtsi` `qdma0-buf`（32M）与 `qdma1-buf`（16M）支持完整 `16384` HWF 描述符。
+3. **CI、代理与组件修复（含 PR #3）**：
+   - 合入 **PR #3**：CI 升级为 `.ccache` + `staging_dir/host*` + `staging_dir/tool*` 三合一缓存并修复 `CCACHE_DIR` 环境变量生效与 `cache-rollover` 旧世代自动轮转清理；
+   - 修复 `ttyd`（`libwebsockets 5.1.0`）、`fw4` `offload_ft` 门控与 `honk` `bpftool-minimal` 依赖。
+
+### 🧱 历史里程碑：v2026.11.20-0146（网络栈乱序、内存与核心解耦基线）
+
+- 关闭多余多层虚拟网卡跨核软 RPS，PPPoE 队列扩容 `txqueuelen 5000`，预置双栈 `99-mss-clamp.nft`（IPv4 1452 / IPv6 1412）消除微信朋友圈及国内 CDN 转圈；
+- 默认 `ondemand` 动态调频，集成 ZRAM + `airoha-pond` `oom_score_adj = -1000` 豁免保护，`rmem/wmem_default` 回落 256KB，解耦 `honk-core` 并内置 `honk-install`（已加入 `sysupgrade.conf` 白名单）。
 
 ---
 
@@ -54,7 +62,8 @@
 | 核心功能 / 优化维度 | 上游公版 & 社区现状 (痛点) | 本项目聚合增强版 (独家根治与实测收益) |
 | :--- | :--- | :--- |
 | **IPTV 1302 鉴权根治** | ❌ 组播口与业务口共用网桥，动态 MAC 学习引发 FDB 翻转单播黑洞；社区多仅重启或转单播 | ✅ **独家补丁 `03-pon-userspace-iptv`**：组播口 `learning=0` + 动态探测业务口 BNG MAC 并静态固化，**彻底根除 1302 超时与黑洞，切台秒开** |
-| **HG5585F 满血 Wi-Fi 6** | ❌ 缺 EEPROM 提取与射频校准；软中断挤死 Core 0（跑满即 100% 单核假死），测速仅 500~670M | ✅ **MT7916D 满血驱动 + 独家 4 核中断亲和调度**：`pin-wifi-cpus.sh` 将收发与 NAPI 线程精准均衡至 4 核，突破单核瓶颈，**实测 5G 突破 770~1100+ Mbps**，软中断零积压 |
+| **HG5585F 满血 Wi-Fi 6 & WED/NPU** | ❌ 缺 EEPROM 提取与校准；无 WED/98K NPU 卸载或单核软中断挤死、Non-Cacheable DMA 卡顿 | ✅ **WED v1 TX + MT7916 98K NPU 双核快路径 RX + Cacheable RX 页 + 四核零冲突 IRQ**：叠加内核 `948` 补丁与 98K NPU 微补丁消除 `TDMA1` 并发死锁，实测本机 5GHz 下载 `988~1046+ Mbps`、无线转发 `1144~1314+ Mbps` |
+| **PSE/NPU 高并发防死锁与遥测** | ❌ EN7581 PSE Port 7 共享池关闭且 98K 固件多核无锁写入导致断流；LuCI 误把回送计为丢包 | ✅ **内核清零 `PSE_FC_CFG BIT(23)` + 98K NPU `lock_id=10` 硬件锁 & `pkt_idx`/`len` 双护栏 + 门铃 `fence`**：彻底消除已知死锁窗口，LuCI 精准区分「NPU 回送」与真实丢包 |
 | **PON 参数跨固件防丢** | ❌ 升级固件默认冲刷覆盖 `/etc/config/pon`，未手动保存直接失联变砖；社区需登录 SSH 手动备份 | ✅ **内置一键备份/还原脚本**，开机自动生成并注入系统升级白名单，**无感保留 LOID、SN、MAC 与宽带账号**，升级零丢配置 |
 | **NNdroid OLT 局端防掉线** | ❌ 缺激光冷机防抖，偶发误报 `SYS_TX_READY` 被局端秒踢；华为等 OLT 报 `reason=0x01` 难以定位 | ✅ **集成 EN7572 激光冷启动 8 次采样闭锁保护**；支持 Web 自由切换 LOID 补零；状态页直显 16 进制报文，**冷启动 100% 稳出光** |
 | **QWRT 16MB 网络缓冲** | ⚠️ 内核默认 2MB 缓冲，队列深度低，高并发 BT/多任务时交换芯片 CDM 队列易溢出丢包 | ✅ **对齐 QWRT 16MB (`16777216`) TCP/UDP 核心缓冲**，队列深度扩至 16384，内存防碎片，**彻底消除 CDM 突发溢出丢包** |
@@ -64,7 +73,7 @@
 | **纯净硬件加解密优化** | ⚠️ 保留 SafeXcel / EIP-93 协处理器驱动，诱发 Crypto API 优先级霸凌、DMA 性能倒挂与锁争用 | ✅ **彻底剔除 `kmod-crypto-hw-eip93` 负优化**，释放 4 核 1.2GHz ARMv8 NEON 向量直算，**小包 DMA 刷脏归零，WireGuard/Sing-Box 吞吐更稳** |
 | **FullCone 2 与硬件流卸载** | ❌ 传统 FullCone 补丁与 PPE 硬件流表严重冲突丢包；游戏主机仅 NAT3 / NAT2，联机易断流 | ✅ **全链路集成 Broadcom FullCone 2**：完美兼容 PPE 硬件加速，游戏主机 / P2P 稳达 **NAT1 (Full Cone)** |
 | **透明代理与 eBPF 架构** | ❌ 缺失 `kmod-nft-queue` 与 `kmod-veth` 驱动；内置臃肿组件挤占存储 | ✅ **固件剔除 64MB 冗余核心，原生集成 eBPF CO-RE + BTF + honk 0.1.0-beta.6**，**轻量零拷贝双核透明网关** |
-| **现代化 CI/CD 流水线** | ⚠️ 基础单任务无编译器指纹匹配，依赖易超时，编译动辄 2~4 小时且网络波动易断流 | ✅ **Ubuntu 24.04 + Node 24 + CCACHE 编译器指纹匹配**，5GB 增量编译缓存与多镜像测速回退，**构建大幅缩短至 20~35 分钟，成功率 99%+** |
+| **现代化 CI/CD 流水线** | ⚠️ 无工具链缓存或 `CCACHE_DIR` 未在 `make` 阶段生效，全量编译耗时 95~135 分钟 | ✅ **Ubuntu 24.04 + `.ccache` & `staging_dir/host*` & `tool*` 三合一缓存 + `cache-rollover`**：修复 job 级 `CCACHE_DIR`，自动刷新 `stamp` 与 `tmp/.build` 并轮转清理旧缓存，命中后跳过 30~60 分钟工具链编译 |
 
 ---
 
@@ -168,18 +177,21 @@
 
 ---
 
-### 2. ⚡ 烽火 HG5585F Wi-Fi 6 满血驱动与独家 4 核中断亲和调度机制
+### 2. ⚡ 烽火 HG5585F Wi-Fi 6 硬件加速架构、98K NPU 加固与 4 核零冲突调度
 
-* **MT7916D 满血驱动与 NPU 辅助支持**：完整预置 `en7581_MT7916_npu_rv32.bin` 与 `en7581_MT7916_npu_data.bin` 等 NPU 辅助固件，协同主控底层处理。针对当前开源主线 AN7581 与 mt76 尚未打通纯硬件 WED 直转的现状，独创采用四核智能中断亲和架构，彻底破解开源公版“单核软中断被打满、测速被卡在 500~600M”的瓶颈。
-* **工厂 EEPROM 校准自动提取**：内置 `/etc/hotplug.d/firmware/10-mt7916-an-eeprom` 与 `/etc/init.d/mt7916-an-eeprom`（在 `kmodloader` 加载驱动前于 `START=08` 执行），开机自动从 UBI `factory` 分区的 `0x1000` 偏移处提取 4KB 射频校准数据，校验 `0x7916` 硬件魔数并无缝提供给驱动。
-* **独立 MAC 地址算号机制**：内置 `/lib/preinit/07_an7581_bsp_wifi_mac`，开机预初始化阶段自动从 `factory` 分区读取基准 MAC 并计算 2.4G (`base + 6`) 与 5G (`base + 7`) 独立合法硬件地址。
-* **射频功率校准表**：预置 `SingleSKU` 与 `mt7916-sku.dat` / `mt7916-sku-bf.dat` 波束成形数据。
-* **Wi-Fi 四核收发线程精准绑核 (`/usr/sbin/pin-wifi-cpus.sh` + `/etc/hotplug.d/net/99-wifi-affinity`)**：
-  - 发送线程 `mt76-tx*` 独占绑定至 `CPU3`；
-  - 6 个 `napi/phy0-0` 收包线程按 `0,0,0,1,2,2` 均衡分布至 `CPU0 / CPU1 / CPU2`；
-  - 有线以太网硬中断精准绑定：`IRQ 17 -> CPU1`、`IRQ 21 -> CPU2`；
-  - 实测 HG5585F 5G Wi-Fi iPerf3 5 线程稳定 **1144 Mbps 下行 / 1200 Mbps 上行**（峰值 **1314+ Mbps**），4 核软中断彻底解脱。
-* **异步无线扫描防卡死机制**：集成 `rpcd` 异步信道扫描补丁（`133-rpcd-async-scan.patch`），将长耗时的 Wi-Fi 信道扫描任务从主事件循环解耦并放入子进程与延迟请求队列，彻底杜绝在 LuCI 界面点击扫描周围无线 AP 时造成的 Web 控制台无响应与 504 Gateway Timeout。
+* **AN7581 WED v1 TX + MT7916 98K NPU 双核快路径 RX**：
+  - 发送侧启用 `WED1 (wed_enable=Y)` 与 `wed_red_enable=Y` 硬件加速，接收侧启用 98K NPU (`npu_enable=Y`) 及双核快路径 (`npu_fast_flag=Y`)，激活 Core 2 (`npu_offload_5G_2`) 与 3200 槽 SRAM 流水线环；
+  - 将 Host RX 队列由 2 MiB Non-Cacheable 一致性内存替换为逐描述符 Cacheable `GFP_DMA32` 4KB 页并配合 `dma_sync_single_for_{cpu,device}()`，彻底消除非缓存一致 ARM64 平台的带宽墙；
+  - 支持通过 `/etc/modules.d/mt7915e` 免重刷独立调整 `wed_enable`、`npu_enable`、`npu_fast_flag` 与 `wed_red_enable`。
+* **98K NPU / TDMA1 并发死锁深度根治**：
+  - 内核 `948` 补丁在 `airoha_fe_init()` 中清零 `REG_FE_PSE_FC_CFG (0x0098) BIT(23)`，开启 PSE Port 7（CDM4/TDMA）共享缓冲池；
+  - 98K NPU 固件微补丁（`patch_tdma_lock.py`）通过 `lock_id=10` 硬件锁串行化多核写 `tdma_tx_enq`，增加 `pkt_idx < 3000` / `1 <= len <= 2047` 双护栏及写 `TDMA1_CTX` 门铃前的 `fence iorw, iorw`，消除高并发与 STA 重连场景下的 P7 死锁隐患。
+* **工厂 EEPROM 校准自动提取与独立 MAC 算号**：内置 `/etc/hotplug.d/firmware/10-mt7916-an-eeprom` 与 `/etc/init.d/mt7916-an-eeprom`（在 `kmodloader` 加载驱动前于 `START=08` 执行），开机从 UBI `factory` 分区 `0x1000` 偏移提取 4KB 校准数据并校验 `0x7916` 魔数；`/lib/preinit/07_an7581_bsp_wifi_mac` 自动生成 2.4G (`base + 6`) 与 5G (`base + 7`) 独立硬件 MAC，并预置 `SingleSKU` 与 `mt7916-sku.dat` / `mt7916-sku-bf.dat` 波束成形校准表。
+* **四核零冲突中断亲和与 `phy1-ap0` 精准 RPS/RFS（`/usr/libexec/ponwrt-net-tuning.sh` + `pin-wifi-cpus.sh`）**：
+  - 硬中断零撞核分配：`CPU0`（`mt7915e`/WED1 + 2.4G NPU RX + PON）、`CPU1`（`airoha_eth.0` + `airoha_eth.4`）、`CPU2`（5GHz NPU RX 独占）、`CPU3`（`mt76-tx` 发送线程独占）；
+  - 仅对 `phy1-ap0` 启用 `rps_cpus=3`、`rps_flow_cnt=4096` 与全局 `rps_sock_flow_entries=4096`，将未命中 PPE 的软转发 NPU 回送流量分摊至 CPU0/CPU1（本机 5GHz 下载 `491 → 988~1046 Mbps`，上传 `338 → 558 Mbps`），无线双端转发峰值突破 **1314+ Mbps**；
+  - 状态看板 `luci-app-airoha-npu` 准确区分正常的灰字「NPU 回送」与真实丢包，消除误报。
+* **异步无线扫描防卡死机制**：集成 `rpcd` 异步信道扫描补丁（`133-rpcd-async-scan.patch`），避免扫描周边 AP 时引发 LuCI Web 无响应与 504 Timeout。
 
 ---
 
@@ -228,31 +240,31 @@
 
 ---
 
-### 7. ⚙️ 现代化 CI/CD 构建流水线 (吸收 1018ji/build-ponwrt-daily 精华)
+### 7. ⚙️ 现代化 CI/CD 构建流水线 (融合 PR #3 工具链缓存与世代轮转)
 
-* **Ccache 编译器指纹持久化机制**：
-  配置 `CCACHE_COMPILERCHECK: '%compiler% -dumpmachine; %compiler% -dumpversion'`，严格锁定交叉编译器的 target machine 与真实版本号指纹，杜绝不同 Runner 之间微小时间戳差异导致的 ccache 命中失效。
-* **5GB 增量编译高速缓存复用**：
-  设定 `CCACHE_MAXSIZE: 5G`，结合 `actions/cache/restore@v4` 与 `actions/cache/save@v4` 对 `.ccache` 目录实现精准跨 Commit 复用，使二次构建命中率提升至 80%~95%，编译时长由 2~3 小时锐减至 20~35 分钟。
-* **DL 共享依赖缓存池**：
-  对 `dl/` 依赖下载目录进行深度缓存，并基于 `feeds.conf.default` 与 `configs/*.config` 动态计算 Key，规避境外源网络拉取失败。
-* **Ubuntu 24.04 镜像源动态探活与测速回退**：
-  构建启动时自动探测 Kernel.org、US Archive、Rackspace、Princeton、Ubuntu Archive、Azure 等多组权威镜像站，以并发毫秒级探活选取最快存活源自动改写 `sources.list`，彻底终结 GitHub Actions 偶发 APT 更新超时报错。
-* **yq 现代化 YAML/JSON 处理工具链集成**：
-  原生集成 `yq` 工具，无缝支持 IPTV 业务配置文件、Honk/Sing-box 订阅复杂语法的动态改写与自动化转换。
+* **`.ccache` + `staging_dir/host*` + `staging_dir/tool*` 三合一缓存**：
+  单份缓存同时覆盖交叉编译对象缓存（`CCACHE_MAXSIZE=4G`、job 级 `CCACHE_DIR`）与已编译好的 host/tool 工具链；恢复缓存后通过 `Prepare Restored Build Cache` 自动刷新非目标目录 `stamp` 时间戳并写入 `tmp/.build`，命中后直接跳过 30~60 分钟的工具链全量编译。
+* **`CCACHE_COMPILERCHECK` 指纹锁定与三种构建缓存模式**：
+  锁定 `%compiler% -dumpmachine; %compiler% -dumpversion` 指纹，支持 `使用缓存`、`重新编译`（保留 host/tool 工具链，仅 `ccache -C` 清空对象缓存）与 `不使用缓存`（彻底干净构建）；且仅在 `success()` 时写入新缓存，避免失败构建污染缓存池。
+* **`cache-rollover` 缓存世代安全轮转**：
+  构建成功并确认当前 Key 已可命中后，自动清理同一前缀与分支下的旧世代缓存条目，避免触及 GitHub Actions 10GB 缓存配额上限。
+* **APT 构建依赖重试与 `yq` 工具链**：
+  Ubuntu 24.04 构建依赖安装具备自动重试与 `Acquire::Retries=5` 容错机制，避免网络抖动中断编译，并集成 `yq` 用于 IPTV 与代理配置自动化处理。
 
 ---
 
 ## 📦 固件下载 (Releases)
 
-请前往 [GitHub Releases](https://github.com/wuziwei/ponwrt-ZN504-HG5585F/releases) 获取经过实机严格验收的固件包（每次精简输出纯净 **4 个固件**）：
+请前往 [GitHub Releases](https://github.com/wuziwei/ponwrt-ZN504-HG5585F/releases) 获取经过实机严格验收的固件包（每次输出 **3 款机型共 6 个固件镜像**，均附带 `.sha256` 校验文件）：
 
 | 适用设备 | 固件文件名 | 适用场景 |
 | :--- | :--- | :--- |
 | **兆能 ZN504XG-D** | `ponwrt-airoha-an7581-znxt_zn504xg-d-squashfs-sysupgrade.itb` | **系统平滑升级（推荐）**，保留全部配置 |
 | **兆能 ZN504XG-D** | `ponwrt-airoha-an7581-znxt_zn504xg-d-initramfs-recovery.itb` | **U-Boot Web 恢复/救砖** |
-| **烽火 HG5585F (CT 电信版)** | `ponwrt-airoha-an7581-fiberhome_hg5585f-ct-squashfs-sysupgrade.itb` | **系统平滑升级（推荐）**，标准 USB 2.0 硬件与 MT7916 Wi-Fi |
+| **烽火 HG5585F (CT 电信版)** | `ponwrt-airoha-an7581-fiberhome_hg5585f-ct-squashfs-sysupgrade.itb` | **系统平滑升级（推荐）**，WED + 98K NPU 满血加速 |
 | **烽火 HG5585F (CT 电信版)** | `ponwrt-airoha-an7581-fiberhome_hg5585f-ct-initramfs-recovery.itb` | **U-Boot Web 恢复/救砖** |
+| **烽火 HG5585F (CU 联通版)** | `ponwrt-airoha-an7581-fiberhome_hg5585f-cu-squashfs-sysupgrade.itb` | **系统平滑升级（推荐）**，WED + 98K NPU 满血加速 |
+| **烽火 HG5585F (CU 联通版)** | `ponwrt-airoha-an7581-fiberhome_hg5585f-cu-initramfs-recovery.itb` | **U-Boot Web 恢复/救砖** |
 
 ---
 
@@ -475,8 +487,8 @@ sudo bash -c 'bash <(curl -s https://build-scripts.immortalwrt.org/init_build_en
 
 ### 2. 克隆代码与更新 Feeds
 ```bash
-git clone https://github.com/wuziwei/ponwrt-ZN504.git
-cd ponwrt-ZN504
+git clone https://github.com/wuziwei/ponwrt-ZN504-HG5585F.git
+cd ponwrt-ZN504-HG5585F
 
 ./scripts/feeds update -a
 ./scripts/feeds install -a
@@ -512,7 +524,8 @@ make -j$(nproc) || make -j1 || make -j1 V=s
 本项目凝聚了开源社区众多前驱开发者与项目的智慧结晶，特此对以下项目及贡献者表达诚挚感谢与崇高敬意：
 
 - **[pbs05/ponwrt](https://github.com/pbs05/ponwrt)**：PonWrt 创始人，奠定达发 Airoha AN7581 / AN7583 PON 光猫开源架构与驱动的坚实底座，本项目核心源码基石。
-- **[1018ji/build-ponwrt-daily](https://github.com/1018ji/build-ponwrt-daily)**：现代化 CI 构建流水线开创者，提供基于编译器版本指纹的 Ccache 高速缓存持久化（`CCACHE_COMPILERCHECK`）、5GB 增量缓存复用与镜像源动态测速回退的架构灵感。
+- **[1018ji/build-ponwrt-daily](https://github.com/1018ji/build-ponwrt-daily)**：现代化 CI 构建流水线开创者，提供基于编译器版本指纹的 Ccache 高速缓存持久化（`CCACHE_COMPILERCHECK`）与增量缓存复用的架构灵感。
+- **[legna05](https://github.com/legna05)**：贡献 PR #3 优化 CI 构建缓存架构（`.ccache` + `staging_dir/host*` + `tool*` 三合一缓存、job 级 `CCACHE_DIR` 修复与 `cache-rollover` 世代自动轮转）。
 - **[LeoooChen/PonWRT-TYFZA1](https://github.com/LeoooChen/PonWRT-TYFZA1)**：硬件流量转发与 16MB 环形缓冲区调优先驱，贡献 XG-PON 线路与 PPPoE 线速流量硬件卸载（4.5% 超低 CPU 占用）实践及 `rpcd` 异步无线扫描防卡死机制。
 - **[Kahen/PonWrt-CI-UBI](https://github.com/Kahen/PonWrt-CI-UBI)**：提供 AN7581 SoC 精确温度遥测方案 (`temperature-rpc.uc` 与 LuCI RPC 联动) 及 MTD 读写保护 (`kmod-mtd-rw`)。
 - **[ImmortalWrt](https://github.com/immortalwrt/immortalwrt) & QWRT 项目团队**：为 Linux 网络内核调优、EIP-93 硬件协处理器剔除性能倒挂实践、PPE 硬件流表加速与网络调优提供深度参考与优秀范例。

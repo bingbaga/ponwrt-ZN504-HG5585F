@@ -7,8 +7,8 @@ PKG_DIR:=$(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=honk
-PKG_VERSION:=0.1.0_beta6
-PKG_RELEASE:=3
+PKG_VERSION:=0.1.0_beta7
+PKG_RELEASE:=2
 
 PKG_LICENSE:=GPL-3.0-only
 PKG_LICENSE_FILES:=LICENSE
@@ -31,7 +31,7 @@ endef
 define Package/honk/description
  honk is an eBPF transparent proxy engine with embedded doona dashboard.
  This package provides runtime dependencies, kernel modules, procd service and configuration skeleton.
- The honk-core binary can be dynamically installed via 'honk-install'.
+ The honk-core binary can be dynamically installed or upgraded via 'honk-install' or LuCI.
 endef
 
 define Package/honk/conffiles

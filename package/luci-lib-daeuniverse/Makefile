@@ -14,12 +14,12 @@ include $(TOPDIR)/rules.mk
 
 PKG_NAME:=luci-lib-daeuniverse
 PKG_VERSION:=1.0.0
-PKG_RELEASE:=1
+PKG_RELEASE:=3
 
 PKG_LICENSE:=GPL-3.0-or-later
 
 LUCI_TITLE:=Shared LuCI page for dae and honk
-LUCI_DEPENDS:=+luci-base +jshn +flock +coreutils-timeout
+LUCI_DEPENDS:=+luci-base +jshn +flock +coreutils-timeout +curl +ca-bundle
 LUCI_PKGARCH:=all
 
 include $(TOPDIR)/feeds/luci/luci.mk

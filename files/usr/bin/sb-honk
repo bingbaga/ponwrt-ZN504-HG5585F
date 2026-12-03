@@ -519,8 +519,28 @@ install_honk() {
         *) echo "${RED}暂不支持该硬件架构: $arch${NC}"; return 1 ;;
     esac
 
-    # 获取最新发布版本并下载 musl 静态完整版
-    tar_url="https://gh-proxy.com/https://github.com/daeuniverse/honk/releases/download/v0.1.0-beta.6/honk-core-v0.1.0-beta.6-${pkg_arch}-unknown-linux-musl-full.tar.gz"
+    # 优先通过 GitHub API 动态获取最新有效发行 Tag，失败回退 v0.1.0-beta.7
+    tag=""
+    rel_tmp="/tmp/honk_rel_sb.json"
+    if curl -fsSL --connect-timeout 8 -m 15 -H "User-Agent: ponwrt-sb-honk" "https://api.github.com/repos/daeuniverse/honk/releases?per_page=10" -o "$rel_tmp" 2>/dev/null; then
+        idx=0
+        while [ "$idx" -lt 10 ]; do
+            t=$(jsonfilter -i "$rel_tmp" -e "@[$idx].tag_name" 2>/dev/null) || break
+            [ -n "$t" ] || break
+            d=$(jsonfilter -i "$rel_tmp" -e "@[$idx].draft" 2>/dev/null)
+            if [ "$d" != "true" ] && echo "$t" | grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'; then
+                if jsonfilter -i "$rel_tmp" -e "@[$idx].assets[*].name" 2>/dev/null | grep -qxF "honk-core-${t}-${pkg_arch}-unknown-linux-musl-full.tar.gz"; then
+                    tag="$t"
+                    break
+                fi
+            fi
+            idx=$((idx + 1))
+        done
+        rm -f "$rel_tmp"
+    fi
+    [ -z "$tag" ] && tag="v0.1.0-beta.7"
+    tar_url="https://gh-proxy.com/https://github.com/daeuniverse/honk/releases/download/${tag}/honk-core-${tag}-${pkg_arch}-unknown-linux-musl-full.tar.gz"
+    echo "  目标版本: $tag"
     echo "  下载地址: $tar_url"
     
     mkdir -p /tmp/honk_install /etc/honk
@@ -531,8 +551,9 @@ install_honk() {
             rm -rf /tmp/honk_install
             return 1
         fi
-        cp -f "$core_bin" /usr/bin/honk-core
-        chmod +x /usr/bin/honk-core
+        cp -f "$core_bin" /usr/bin/.honk-core.new
+        chmod +x /usr/bin/.honk-core.new
+        mv -f /usr/bin/.honk-core.new /usr/bin/honk-core
         ln -sf /usr/bin/honk-core /usr/bin/honk
         rm -rf /tmp/honk_install
         

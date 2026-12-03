@@ -1,0 +1,73 @@
+diff --git a/modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js b/modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js
+index 7133e1b..060d7cc 100644
+--- a/modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js
++++ b/modules/luci-mod-system/htdocs/luci-static/resources/view/system/flash.js
+@@ -331,13 +331,48 @@ return view.extend({
+ 
+ 		args.push('/tmp/firmware.bin');
+ 
+-		/* Currently the sysupgrade rpc call will not return, hence no promise handling */
+-		fs.exec('/sbin/sysupgrade', args);
++		const targets = opts['keep'][0].checked
++			? [ window.location.host ]
++			: [ window.location.host, '192.168.1.1', 'immortalwrt.lan' ];
++		const proto = window.location.protocol.replace(/:$/, '') || 'http';
++
++		/* Wait until stage2 stops uhttpd before polling for reboot recovery */
++		const waitOfflineThenReconnect = function() {
++			const checkDown = function() {
++				return ui.pingDevice(proto, window.location.host).then(function() {
++					return L.resolveDefault(fs.read('/tmp/sysupgrade.err'), '').then(function(err) {
++						if (err && err.trim()) {
++							ui.hideModal();
++							ui.addNotification(null, [
++								E('p', _('The sysupgrade command failed')),
++								E('pre', {}, [ err ])
++							]);
++							btn.firstChild.data = _('Flash image...');
++							return;
++						}
++						window.setTimeout(checkDown, 1500);
++					});
++				}, function() {
++					ui.awaitReconnect.apply(ui, targets);
++				});
++			};
++			window.setTimeout(checkDown, 1500);
++		};
+ 
+-		if (opts['keep'][0].checked)
+-			ui.awaitReconnect(window.location.host);
+-		else
+-			ui.awaitReconnect(window.location.host, '192.168.1.1', 'immortalwrt.lan');
++		fs.exec('/sbin/sysupgrade', args).then(function(res) {
++			if (res && res.code != 0) {
++				ui.hideModal();
++				ui.addNotification(null, [
++					E('p', _('The sysupgrade command failed with code %d').format(res.code)),
++					res.stderr ? E('pre', {}, [ res.stderr ]) : ''
++				]);
++				btn.firstChild.data = _('Flash image...');
++				return;
++			}
++			waitOfflineThenReconnect();
++		}, function() {
++			ui.awaitReconnect.apply(ui, targets);
++		});
+ 	},
+ 
+ 	handleBackupList(ev) {
+diff --git a/modules/luci-mod-system/root/usr/share/rpcd/acl.d/luci-mod-system.json b/modules/luci-mod-system/root/usr/share/rpcd/acl.d/luci-mod-system.json
+index ce8437f..2482b6a 100644
+--- a/modules/luci-mod-system/root/usr/share/rpcd/acl.d/luci-mod-system.json
++++ b/modules/luci-mod-system/root/usr/share/rpcd/acl.d/luci-mod-system.json
+@@ -176,7 +176,8 @@
+ 				"/proc/mtd": [ "read" ],
+ 				"/proc/partitions": [ "read" ],
+ 				"/proc/sys/kernel/hostname": [ "read" ],
+-				"/sbin/sysupgrade --list-backup": [ "exec" ]
++				"/sbin/sysupgrade --list-backup": [ "exec" ],
++				"/tmp/sysupgrade.err": [ "read" ]
+ 			},
+ 			"ubus": {
+ 				"file": [ "exec", "read", "stat" ]
