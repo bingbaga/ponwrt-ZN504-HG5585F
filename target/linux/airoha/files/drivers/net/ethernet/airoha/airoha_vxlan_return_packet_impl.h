@@ -75,6 +75,8 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
   if (!valid) {
    f->stale = true;
    airoha_vxlan_return_unbind(v, f);
+   airoha_vxlan_return_retire_forward(v, f);
+   mod_delayed_work(system_wq, &v->ret.work, 0);
    break;
   }
   f->seen = jiffies;

@@ -54,4 +54,9 @@ static inline bool airoha_vxlan_return_neighbour_changed(u32 dep_ifindex, u32 de
  return dep_ifindex == event_ifindex && dep_addr == event_addr &&
         (!valid || !same_mac);
 }
+static inline bool airoha_vxlan_return_related_orig(u32 a_src, u32 a_dst,
+ u16 a_sport, u16 a_dport, u32 b_src, u32 b_dst, u16 b_sport, u16 b_dport)
+{
+ return a_src == b_src && a_dst == b_dst && a_sport == b_sport && a_dport == b_dport;
+}
 #endif

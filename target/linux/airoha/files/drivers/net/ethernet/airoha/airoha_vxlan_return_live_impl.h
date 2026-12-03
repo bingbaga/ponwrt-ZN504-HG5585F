@@ -172,6 +172,30 @@ static bool airoha_vxlan_return_unbind(struct airoha_vxlan *v,
  return true;
 }
 
+/* A deleted CT may be recreated with a new NAT port while the asynchronous
+ * native flowtable callback still has its old encapsulation entry. Retire
+ * that related forward shadow too, so it cannot keep transmitting old NAT.
+ */
+static void airoha_vxlan_return_retire_forward(struct airoha_vxlan *v,
+                                             struct airoha_return_flow *f)
+{
+ const struct nf_conntrack_tuple *orig = &f->ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
+ struct airoha_flow_table_entry *e, *tmp;
+
+ lockdep_assert_held(&ppe_lock);
+ list_for_each_entry_safe(e, tmp, &v->flows, vxlan_node) {
+  const struct airoha_foe_ipv4_tuple *key = &e->data.ipv4.orig_tuple;
+
+  if (!airoha_vxlan_return_related_orig(key->src_ip, key->dest_ip,
+       key->src_port, key->dest_port, ntohl(orig->src.u3.ip),
+       ntohl(orig->dst.u3.ip), ntohs(orig->src.u.udp.port), ntohs(orig->dst.u.udp.port)))
+   continue;
+  hlist_del_init(&e->list);
+  e->vxlan_stale = true;
+  airoha_vxlan_release(v->ppe, e);
+ }
+}
+
 static void airoha_vxlan_return_flush_locked(struct airoha_vxlan *v)
 {
  struct airoha_return_flow *f;
@@ -181,6 +205,7 @@ static void airoha_vxlan_return_flush_locked(struct airoha_vxlan *v)
  list_for_each_entry(f, &v->ret.flows, node) {
   f->stale = true;
   airoha_vxlan_return_unbind(v, f);
+  airoha_vxlan_return_retire_forward(v, f);
  }
 }
 
@@ -429,6 +454,7 @@ static void airoha_vxlan_return_work(struct work_struct *work)
        !airoha_vxlan_return_vdev_ok(f->idev, htonl(f->lease.vni))) {
     f->stale = true;
     airoha_vxlan_return_unbind(v, f);
+    airoha_vxlan_return_retire_forward(v, f);
     list_move_tail(&f->node, &garbage);
     atomic64_inc(&r->counters[RETURN_INVALIDATED]);
    } else if (!f->ready && !prepare) {

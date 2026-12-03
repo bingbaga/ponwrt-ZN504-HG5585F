@@ -45,5 +45,7 @@ int main(void)
  assert(!airoha_vxlan_return_neighbour_changed(31,0x0a000001,31,0x0a000001,true,true));
  assert(airoha_vxlan_return_neighbour_changed(31,0x0a000001,31,0x0a000001,false,true));
  assert(airoha_vxlan_return_neighbour_changed(31,0x0a000001,31,0x0a000001,true,false));
+ assert(airoha_vxlan_return_related_orig(0xc0a863b3,0x0a0a0001,40001,40002,0xc0a863b3,0x0a0a0001,40001,40002));
+ assert(!airoha_vxlan_return_related_orig(0xc0a863b3,0x0a0a0001,40001,40002,0xc0a863b3,0x0a0a0001,40003,40002));
  puts("VXLAN live return flow/conntrack/VNI lease and packet fallback: PASS");
 }
