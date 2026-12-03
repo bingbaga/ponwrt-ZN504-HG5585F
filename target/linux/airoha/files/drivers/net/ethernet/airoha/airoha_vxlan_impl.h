@@ -13,6 +13,7 @@
 #include "airoha_vxlan_table.h"
 #include "airoha_vxlan_decap.h"
 #include "airoha_vxlan_return_state.h"
+#include "airoha_return_tunnel_impl.h"
 
 static bool vxlan_encap;
 module_param(vxlan_encap, bool, 0400);
@@ -687,7 +688,7 @@ static int airoha_vxlan_prepare(struct airoha_ppe *ppe, struct flow_rule *rule,
 		flow_rule_match_meta(rule, &meta);
 		rcu_read_lock();
 		idev = dev_get_by_index_rcu(&init_net, meta.key->ingress_ifindex);
-		vxlan_ingress = idev && netif_is_vxlan(idev);
+		vxlan_ingress = idev && (netif_is_vxlan(idev) || airoha_return_l3_tunnel(idev));
 		rcu_read_unlock();
 	}
 	if (airoha_vxlan_decap_must_fallback(vxlan_ingress,

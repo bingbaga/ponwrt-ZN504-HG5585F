@@ -50,27 +50,6 @@ static bool airoha_vxlan_return_ct_ok(struct airoha_vxlan *v, struct nf_conn *ct
         airoha_vxlan_return_admit_live(&g);
 }
 
-static bool airoha_vxlan_return_vdev_ok(struct net_device *dev, __be32 vni)
-{
- struct vxlan_dev *vxlan;
- struct vxlan_config *cfg;
-
- if (!netif_is_vxlan(dev) || !net_eq(dev_net(dev), &init_net) ||
-     READ_ONCE(dev->reg_state) != NETREG_REGISTERED || !netif_running(dev) ||
-     netif_is_bridge_port(dev))
-  return false;
- vxlan = netdev_priv(dev);
- cfg = &vxlan->cfg;
- return READ_ONCE(cfg->vni) == vni &&
-        cfg->saddr.sa.sa_family == AF_INET &&
-        cfg->remote_ip.sa.sa_family == AF_INET &&
-        cfg->saddr.sin.sin_addr.s_addr && cfg->remote_ip.sin.sin_addr.s_addr &&
-        !(READ_ONCE(cfg->flags) & ~(VXLAN_F_UDP_ZERO_CSUM_TX | VXLAN_F_LOCALBYPASS)) &&
-        (READ_ONCE(cfg->flags) & VXLAN_F_UDP_ZERO_CSUM_TX) &&
-        !READ_ONCE(cfg->tos) && READ_ONCE(cfg->ttl) &&
-        cfg->df == VXLAN_DF_UNSET && ntohs(cfg->dst_port) == 4789 &&
-        airoha_vxlan_fixed_port(cfg->port_min, cfg->port_max);
-}
 
 static unsigned int airoha_vxlan_return_flow_oif(const struct flow_offload *flow)
 {
@@ -224,6 +203,7 @@ static unsigned int airoha_vxlan_return_post(void *priv, struct sk_buff *skb,
  const u8 *p;
  u8 buf[28];
  unsigned int count = 0, offset;
+ struct airoha_return_tunnel tunnel;
 
  WRITE_ONCE(v->ret.post_count, READ_ONCE(v->ret.post_count) + 1);
  WRITE_ONCE(v->ret.post_stage, 1);
@@ -249,7 +229,7 @@ static unsigned int airoha_vxlan_return_post(void *priv, struct sk_buff *skb,
   return NF_ACCEPT;
  WRITE_ONCE(v->ret.post_stage, 4);
  idev = dev_get_by_index_rcu(&init_net, skb->skb_iif);
- if (!idev || !netif_is_vxlan(idev))
+ if (!airoha_return_tunnel_read(idev, &tunnel))
   return NF_ACCEPT;
  WRITE_ONCE(v->ret.post_stage, 5);
  key.src_ip = ntohl(reply->src.u3.ip);
@@ -301,7 +281,8 @@ static unsigned int airoha_vxlan_return_post(void *priv, struct sk_buff *skb,
  candidate->data.src_port = reply->src.u.udp.port;
  candidate->data.dst_port = orig->src.u.udp.port;
  candidate->lease.ifindex = idev->ifindex;
- candidate->lease.vni = ntohl(READ_ONCE(((struct vxlan_dev *)netdev_priv(idev))->cfg.vni));
+ candidate->tunnel = tunnel;
+ candidate->lease.vni = tunnel.id;
  candidate->lease.epoch = v->ret.epoch;
  candidate->lease.cookie = (unsigned long)ct;
  candidate->id = ++v->ret.next_id;
@@ -340,10 +321,10 @@ static int airoha_vxlan_return_prepare_flow(struct airoha_vxlan *v,
  rcu_read_unlock();
  if (!flow_live)
   return -EAGAIN;
- if (!airoha_vxlan_return_vdev_ok(f->idev, htonl(f->lease.vni)) ||
+ if (!airoha_return_tunnel_matches(f->idev, &f->tunnel) ||
      !netif_running(f->odev) ||
      (v->ret.vdev && (v->ret.vdev != f->idev ||
-                     v->ret.vni != htonl(f->lease.vni))))
+                     !airoha_return_tunnel_equal(&v->ret.tunnel, &f->tunnel))))
   return -EOPNOTSUPP;
  rt = ip_route_output_key(&init_net, &fl4);
  if (IS_ERR(rt))
@@ -401,6 +382,7 @@ static int airoha_vxlan_return_prepare_flow(struct airoha_vxlan *v,
   dev_hold(f->idev);
   v->ret.vdev = f->idev;
   v->ret.vni = htonl(f->lease.vni);
+  v->ret.tunnel = f->tunnel;
   v->ret.owner = egress;
   v->ret.ingress_registered = true;
  }
@@ -451,7 +433,7 @@ static void airoha_vxlan_return_work(struct work_struct *work)
    if (!r->enabled || v->stopping || f->stale ||
        f->lease.epoch != v->ret.epoch || !airoha_vxlan_return_ct_ok(v, f->ct) ||
        time_after(jiffies, f->seen + AIROHA_RETURN_IDLE) ||
-       !airoha_vxlan_return_vdev_ok(f->idev, htonl(f->lease.vni))) {
+       !airoha_return_tunnel_matches(f->idev, &f->tunnel)) {
     f->stale = true;
     airoha_vxlan_return_unbind(v, f);
     airoha_vxlan_return_retire_forward(v, f);
@@ -464,7 +446,7 @@ static void airoha_vxlan_return_work(struct work_struct *work)
   spin_unlock_bh(&ppe_lock);
   if (r->ingress_registered &&
       (!r->enabled || v->stopping ||
-       !airoha_vxlan_return_vdev_ok(r->vdev, r->vni))) {
+       !airoha_return_tunnel_matches(r->vdev, &r->tunnel))) {
    nf_unregister_net_hook(&init_net, &r->ingress);
    r->ingress_registered = false;
    dev_put(r->vdev);
@@ -596,6 +578,9 @@ static int airoha_vxlan_return_show(struct seq_file *m, void *unused)
  seq_printf(m, "enabled %u observe %u ifindex %u vni %u epoch %u\n",
   v->ret.enabled, v->ret.observe, v->ret.vdev ? v->ret.vdev->ifindex : 0,
   ntohl(v->ret.vni), v->ret.epoch);
+ seq_printf(m, "tunnel_kind %u local %08x remote %08x id %u out_key %u link %u options %x\n",
+  v->ret.tunnel.kind, v->ret.tunnel.local, v->ret.tunnel.remote, v->ret.tunnel.id,
+  v->ret.tunnel.out_key, v->ret.tunnel.link, v->ret.tunnel.options);
  list_for_each_entry(f, &v->ret.flows, node)
   seq_printf(m, "flow %u ifindex %u vni %u epoch %u hash %x ready %u stale %u ct_status %lx key %08x:%u->%08x:%u new %08x:%u\n",
    f->id, f->lease.ifindex, f->lease.vni, f->lease.epoch, f->hash,

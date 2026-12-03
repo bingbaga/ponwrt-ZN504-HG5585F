@@ -34,16 +34,19 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
  bool bound, pending, valid;
  const u8 *p;
  u8 buf[28];
+ struct airoha_return_tunnel tunnel;
  int err;
 
  if (!READ_ONCE(v->ret.enabled) || skb->dev != READ_ONCE(v->ret.vdev) ||
      skb->protocol != htons(ETH_P_IP) || skb->pkt_type != PACKET_HOST ||
      skb->mark || skb_is_gso(skb) || skb_vlan_tag_present(skb) ||
      skb->ip_summed == CHECKSUM_PARTIAL || skb_network_offset(skb) ||
-     !skb_mac_header_was_set(skb) || skb_headroom(skb) < ETH_HLEN ||
-     skb_mac_header(skb) != skb->data - ETH_HLEN ||
      !airoha_vxlan_return_domain_ok(v) ||
-     !airoha_vxlan_return_vdev_ok(skb->dev, READ_ONCE(v->ret.vni)))
+     !airoha_return_tunnel_read(skb->dev, &tunnel))
+  return NF_ACCEPT;
+ if (tunnel.kind == AIROHA_RETURN_VXLAN &&
+     (!skb_mac_header_was_set(skb) || skb_headroom(skb) < ETH_HLEN ||
+      skb_mac_header(skb) != skb->data - ETH_HLEN))
   return NF_ACCEPT;
  p = skb_header_pointer(skb, 0, sizeof(buf), buf);
  if (!p || p[0] != 0x45 || ip_fast_csum(p, 5) || p[9] != IPPROTO_UDP)
@@ -64,12 +67,12 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
    continue;
   live_lease = (struct airoha_vxlan_return_lease) {
    .ifindex = skb->dev->ifindex,
-   .vni = ntohl(READ_ONCE(((struct vxlan_dev *)netdev_priv(skb->dev))->cfg.vni)),
+   .vni = tunnel.id,
    .epoch = v->ret.epoch, .cookie = (unsigned long)f->ct,
   };
   flow = airoha_vxlan_return_flow_lookup(v, skb->dev, f->ct, &f->key,
                                         skb->len, &flowtable);
-  valid = flow && airoha_vxlan_return_flow_oif(flow) == f->flow_oif &&
+  valid = airoha_return_tunnel_equal(&f->tunnel, &tunnel) && flow && airoha_vxlan_return_flow_oif(flow) == f->flow_oif &&
           airoha_vxlan_return_same_lease(&f->lease, &live_lease) &&
           airoha_vxlan_return_ct_ok(v, f->ct);
   if (!valid) {
@@ -94,7 +97,13 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
   copy = skb_copy_expand(skb, NET_SKB_PAD + ETH_HLEN, 0, GFP_ATOMIC);
   if (!copy)
    break;
-  memcpy(skb_push(copy, ETH_HLEN), skb_mac_header(skb), ETH_HLEN);
+  if (tunnel.kind == AIROHA_RETURN_VXLAN) {
+   memcpy(skb_push(copy, ETH_HLEN), skb_mac_header(skb), ETH_HLEN);
+  } else if (airoha_return_l3_header(skb_push(copy, ETH_HLEN),
+              f->data.eth.h_source, f->data.eth.h_dest)) {
+   kfree_skb(copy);
+   break;
+  }
   if (action == AIROHA_RETURN_LEARN) {
    f->pending_len = skb->len;
    f->pending = true;

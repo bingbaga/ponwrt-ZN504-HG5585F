@@ -46,7 +46,7 @@ printf '%s\n' "$SOURCE_REVISION" > "$run/source-revision"
 cp "$root/src/.config" "$run/openwrt.config"
 cp "$kdir/.config" "$run/kernel.config"
 cp "$input" "$run/hooks.patch"
-sha256sum "$kdir/$pdir/"airoha_vxlan*.h "$kdir/$pdir/airoha_ppe.c" "$kdir/$pdir/airoha_eth.h" > "$run/source.sha256"
+sha256sum "$kdir/$pdir/"airoha_vxlan*.h "$kdir/$pdir/"airoha_return*.h "$kdir/$pdir/airoha_ppe.c" "$kdir/$pdir/airoha_eth.h" > "$run/source.sha256"
 docker image inspect ponwrt-hg5585f-ct-builder:local --format '{{.Id}}' > "$run/builder-image"
 compose=(docker compose --project-directory "$root" -f "$checkout/ccs/compose.yaml")
 set +e

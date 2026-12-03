@@ -13,7 +13,7 @@ cd "$root"
 grep -qx 'CONFIG_ARM64=y' "$kdir/.config"
 grep -qx 'CONFIG_TARGET_airoha_an7581=y' .config
 cmp "target/linux/airoha/patches-6.18/$patch_name" "$cache/tmp/vxlan-applied.patch"
-for input in target/linux/airoha/files/"$driver"/airoha_vxlan*.h; do
+for input in target/linux/airoha/files/"$driver"/airoha_vxlan*.h target/linux/airoha/files/"$driver"/airoha_return*.h; do
     cmp "$input" "$kdir/$driver/${input##*/}"
 done
 # check-vxlan.sh writes this fingerprint only after exact reverse/apply and

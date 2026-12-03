@@ -8,6 +8,7 @@
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_zones.h>
 #include "airoha_vxlan_return_live.h"
+#include "airoha_return_tunnel.h"
 #define AIROHA_RETURN_MAX_FLOWS 8
 #define AIROHA_RETURN_IDLE (5 * HZ)
 enum airoha_return_counter {
@@ -20,6 +21,7 @@ struct airoha_return_flow {
  struct nf_conn *ct;
  struct net_device *idev, *odev;
  struct airoha_vxlan_return_lease lease;
+ struct airoha_return_tunnel tunnel;
  struct airoha_foe_ipv4_tuple key;
  struct airoha_flow_data data;
  struct airoha_foe_entry hwe;
@@ -36,6 +38,7 @@ struct airoha_vxlan_return {
  struct net_device *vdev;
  struct airoha_gdm_dev *owner;
  __be32 vni;
+ struct airoha_return_tunnel tunnel;
  u32 next_id, epoch;
  u32 dma_count, dma_stage, dma_msg, dma_len;
  u8 dma_bytes[48];
