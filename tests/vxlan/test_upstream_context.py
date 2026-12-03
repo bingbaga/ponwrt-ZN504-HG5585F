@@ -1,6 +1,9 @@
 import importlib.util
 from pathlib import Path
 import unittest
+import sys
+
+sys.dont_write_bytecode = True
 
 p = Path('ccs/vxlan-upstream-context.py')
 spec = importlib.util.spec_from_file_location('context', p)

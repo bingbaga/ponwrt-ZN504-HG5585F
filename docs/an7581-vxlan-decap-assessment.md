@@ -603,4 +603,3 @@ GDM2/PON仍有指向硬件PPE2的配置，现有实验室没有有效光链路�
 板型、镜像哈希和sysupgrade-T退出0均有归档，使用默认保留配置的sysupgrade。
 
 最终运行`r43584-80216d4e39`，probe参数N，可写入口不存在，quarantine0。30项配置哈希与本轮开始前一致；GPY211C/carrier/default route正常，DUT到上游和1.1.1.1各2/2，.44确认首跳99.1后对外网3/3。Web根路径200，LuCI登录302、状态页200。专用HTTP seed服务停止，临时QoS未生效，重启恢复原mq及正常WED接入。原始日志、完整FOE、pcap、配置哈希、镜像与摘要在`output/vxlan-wan-isolation/`，备份和运行产物不提交Git。
-
