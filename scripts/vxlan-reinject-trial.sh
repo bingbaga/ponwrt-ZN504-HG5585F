@@ -7,7 +7,7 @@ delay=$2
 owner=$3
 ppe=$4
 case "$out" in /root/vxlan-reinject-trials/*) ;; *) exit 2;; esac
-[ "$delay" -ge 3 ] && [ "$delay" -le 30 ]
+[ "$delay" -ge 3 ] && [ "$delay" -le 10 ]
 [ "$ppe" = 0 ] || [ "$ppe" = 1 ]
 [ "$(cat /tmp/sysinfo/board_name)" = fiberhome,hg5585f-ct ]
 probe=/sys/kernel/debug/ppe/vxlan_decap
@@ -22,7 +22,7 @@ recovery() {
  reboot
 }
 trap recovery EXIT HUP INT TERM
-(sleep 45; sync; reboot -f) </dev/null >/dev/null 2>&1 &
+(sleep 45; reboot -f) </dev/null >/dev/null 2>&1 &
 sleep "$delay"
 # Seed must already have run from the LAN while firewall callbacks are alive.
 conntrack -D -s 192.168.99.179 -d 192.168.8.20 -p tcp --dport 51337 > "$out/seed-cleanup.txt" 2>&1 || true
