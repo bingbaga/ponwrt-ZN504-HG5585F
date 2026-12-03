@@ -24,7 +24,7 @@ struct airoha_return_flow {
  struct airoha_flow_data data;
  struct airoha_foe_entry hwe;
  unsigned long seen, probe_at;
- u32 id, hash, flow_oif;
+ u32 id, hash, flow_oif, pending_len;
  bool ready, stale, pending;
 };
 struct airoha_vxlan_return {

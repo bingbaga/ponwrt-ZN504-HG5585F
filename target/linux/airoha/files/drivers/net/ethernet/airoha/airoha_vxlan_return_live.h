@@ -31,6 +31,18 @@ static inline bool airoha_vxlan_return_packet_ok(const u8 *p, u32 available,
  return len <= 1500 && available >= 28 && p[8] > 1 &&
         airoha_vxlan_ipv4_match(p, available, len, src, dst, sport, dport, 17);
 }
+/* Learning mirrors can span RX descriptors. Only the captured header is
+ * inspected here; the complete original was validated before copying, and
+ * this discarded mirror can bind only its pending lease and exact UNB key.
+ */
+static inline bool airoha_vxlan_return_learning_ok(const u8 *p, u32 available,
+                                                 u32 original_len, u32 src, u32 dst,
+                                                 u16 sport, u16 dport)
+{
+ return available >= 28 && original_len == ((u32)p[2] << 8 | p[3]) &&
+        original_len == 20 + ((u32)p[24] << 8 | p[25]) &&
+        airoha_vxlan_return_packet_ok(p, available, original_len, src, dst, sport, dport);
+}
 enum airoha_vxlan_return_packet_action {
  AIROHA_RETURN_PASS, AIROHA_RETURN_LEARN, AIROHA_RETURN_SEND,
 };

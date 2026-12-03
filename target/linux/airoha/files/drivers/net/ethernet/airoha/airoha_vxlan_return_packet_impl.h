@@ -96,6 +96,7 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
    break;
   memcpy(skb_push(copy, ETH_HLEN), skb_mac_header(skb), ETH_HLEN);
   if (action == AIROHA_RETURN_LEARN) {
+   f->pending_len = skb->len;
    f->pending = true;
    f->probe_at = jiffies;
   }
@@ -153,7 +154,7 @@ static bool airoha_vxlan_return_dma(struct airoha_ppe *ppe, u32 msg1,
  list_for_each_entry(f, &v->ret.flows, node) {
   if (!f->ready || f->stale || !f->pending || f->lease.epoch != v->ret.epoch ||
       !airoha_vxlan_return_ct_ok(v, f->ct) ||
-      !airoha_vxlan_return_packet_ok(p, len - ETH_HLEN, len - ETH_HLEN,
+      !airoha_vxlan_return_learning_ok(p, len - ETH_HLEN, f->pending_len,
         f->key.src_ip, f->key.dest_ip, f->key.src_port, f->key.dest_port))
    continue;
   WRITE_ONCE(v->ret.dma_stage, 3);

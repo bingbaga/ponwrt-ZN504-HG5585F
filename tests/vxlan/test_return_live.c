@@ -47,5 +47,16 @@ int main(void)
  assert(airoha_vxlan_return_neighbour_changed(31,0x0a000001,31,0x0a000001,true,false));
  assert(airoha_vxlan_return_related_orig(0xc0a863b3,0x0a0a0001,40001,40002,0xc0a863b3,0x0a0a0001,40001,40002));
  assert(!airoha_vxlan_return_related_orig(0xc0a863b3,0x0a0a0001,40001,40002,0xc0a863b3,0x0a0a0001,40003,40002));
+ /* A 1228-byte validated IP packet returns as 1024+218-byte DMA chunks.
+  * Learning uses the owned original length, while real RX stays strict.
+  */
+ p[2]=4;p[3]=0xcc;p[24]=4;p[25]=0xb8;
+ assert(!airoha_vxlan_return_packet_ok(p,28,1010,0x0a0a0001,0x0a000002,40002,40001));
+ assert(airoha_vxlan_return_learning_ok(p,1010,1228,0x0a0a0001,0x0a000002,40002,40001));
+ assert(!airoha_vxlan_return_learning_ok(p,27,1228,0x0a0a0001,0x0a000002,40002,40001));
+ assert(!airoha_vxlan_return_learning_ok(p,1010,1229,0x0a0a0001,0x0a000002,40002,40001));
+ assert(!airoha_vxlan_return_learning_ok(p,1010,1228,0x0a0a0001,0x0a000002,40002,40003));
+ p[25]--;assert(!airoha_vxlan_return_learning_ok(p,1010,1228,0x0a0a0001,0x0a000002,40002,40001));p[25]++;
+ p[7]=1;assert(!airoha_vxlan_return_learning_ok(p,1010,1228,0x0a0a0001,0x0a000002,40002,40001));p[7]=0;
  puts("VXLAN live return flow/conntrack/VNI lease and packet fallback: PASS");
 }
