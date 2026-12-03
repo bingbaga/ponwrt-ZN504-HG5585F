@@ -50,7 +50,7 @@ set -euo pipefail
 export STAGING_DIR=/workspace/src/staging_dir/target-aarch64_cortex-a53_musl
 export CCACHE_DIR=/data/tmp/ponwrt-zn504-hg5585f/ccache
 export TMPDIR=/data/tmp/ponwrt-zn504-hg5585f/tmp
-# Use OpenWrt's own flags: a direct kernel make with different KCFLAGS or
+# Use OpenWrt kernel flags: a direct kernel make with different KCFLAGS or
 # compiler spelling invalidates .cmd files on the next complete image build.
 export SOURCE_DATE_EPOCH=$(cat /workspace/src/version.date)
 export PATH=/workspace/src/staging_dir/host/bin:/workspace/src/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.4.0_musl/bin:$PATH
