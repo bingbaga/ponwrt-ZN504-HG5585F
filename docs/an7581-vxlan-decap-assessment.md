@@ -544,3 +544,63 @@ TX descriptor单独归档和脚本状态/延迟检查留待下一次探针前补
 产物位于`output/vxlan-reinject-wed-fix-image/`、
 `output/vxlan-reinject-wed-fix-check/`及
 `output/vxlan-reinject-wed-fix-device/`，备份继续不提交Git。
+
+
+## 12. WED锁存与WAN同元组回注验证（12月03日后续）
+
+### 12.1 验证范围与准入结论
+
+用户授权先证明可信回注及物理入口隔离，通过后才接入CPU解封装、PPE反向NAT和LAN转发。本轮补齐WED重连负例、默认GDM4/WAN与CPU同元组的完整学习快照，**仍未通过全部物理入口隔离验收，因此没有实现或启用生产回程BIND。**
+
+诊断仍限于新增overlay和独立992。新增固定WAN元组profile、每个TX的实际msg0/msg1、boot-probe-only的`fence_wed`及有边界的`peek HASH`。peek调用现有PPE锁和FOE读回helper，只复制80字节条目，不提交BIND。实验输入不能自选报文、输出动作或任意寄存器。普通VXLAN ingress/ENC规则继续软件回退。
+
+### 12.2 WED重连负例通过
+
+在诊断固件上先`wifi down`并卸载mt7915e，状态为active0/0；执行fence_wed后，block=1。重新加载mt7915e的日志明确出现
+
+```text
+wed assign: WED1 attach blocked by VXLAN lab quarantine
+```
+
+重新加载完成6秒后的诊断读数仍为`wed_blocked 1 wed_active 0 0`，没有注入报文或开启RX quarantine。普通WLAN驱动加载成功不被当成WED接入成功。重启后block恢复0、WED1重新active，说明锁存及重启恢复行为都实际发生。
+
+首个脚本用shell printf直接写debugfs，命令已锁存但后续步骤未完成；该次不计为重连拒绝成功。重试使用请求文件加单次dd写入，完整保存fenced、模块重载、after-reload和内核日志。旧记录保留，没有改写失败尝试。CPU试验脚本也修复了delay下界在`&&`左侧导致set-e不退出的问题，1/2/-1/非数字在设备访问前被拒绝；写入失败、部分提交与6/6提交分类分别记录。
+
+### 12.3 默认WAN与CPU同元组分表
+
+开发机8.20经首跳8.1向DUT199.100发送40个有限UDP对照，源端口55237、目的4789，payload以PONRINJ开头，UDP checksum为0。DUT lan1抓到的源已被RouterOS改为199.1。该payload不是合法VXLAN头，本次测的是IPv4/UDP学习域，不是一次VXLAN解封装或NAT应用收发验收。
+
+| 输入 | 实际五元组 | 表/索引 | 状态 |
+| --- | --- | --- | --- |
+| GDM4默认物理WAN | `199.1:55237 → 199.100:4789` | 零基PPE0，`0xc84` | UNB |
+| CPU显式选择第二表 | 相同IP/端口 | 零基PPE1，`0x2c84` | UNB |
+
+物理WAN读回的`0x2c84`当时为空。随后关闭WAN及WED，清除seed连接并等待回收，使用已有的四GDM TX门控、全DMA RX隔离及45秒强制重启执行CPU对照。六个64字节固定帧含无VLAN、VID226、VID227各2个，提交6/6、失败0，捕获6/6，全部返回0x2c84。实际构造的TX字为`msg0=00000038`、`msg1=7f8007ff`，四GDM TX bitmap均从ffffffff读回00000000。
+
+物理WAN和CPU返回的80字节快照中，第一个控制字随时间/计数不同，其余19字一致，包含`c0a8c701 c0a8c764 d7c512b5`。这些读数支持在当前默认配置下的分表行为，不把快照中payload当成硬件匹配键。物理与CPU测量是顺序执行，未同时保持WAN开放，也没有执行CPU-output BIND判别。snapshot中的peek字段是上次显式读回的保存值，不是随CPU注入自动刷新的硬件快照。
+
+### 12.4 未通过的准入门槛
+
+为覆盖GDM4动态WAN/QoS模式，tc尝试创建及替换带offload的HTB根qdisc，均返回`RTNETLINK answers: Resource busy`，实际仍是原mq根qdisc，GDM4 forwarding仍为17f14444。因此该分支没有进入目标模式，不能记成物理隔离负例通过。源码存在WAN角色互斥检查，但本轮未对内核具体返回分支做动态探针，不将失败原因精确归因于某个设备。
+
+GDM2/PON仍有指向硬件PPE2的配置，现有实验室没有有效光链路提供其实际入口负例。此前源码也表明GDM3/GDM4角色变化可以改用第二表。WED fence通过和默认WAN分表都不能代替这些条件。
+
+**本轮准入结果为未证实，不是已证明芯片无法隔离。** 不强行绕过WAN角色互斥，不从未入包或模式切换失败推导可信。下一阶段需要显式的第二表资源保留及物理端口、PON、QoS、WED/NPU重新接入的统一互斥防护，然后验证实际正负例；当前未保留的第二表不能直接作为生产回程授权域。回程保持Linux解封装及软件NAT/转发。
+
+### 12.5 构建兼容修复和最终恢复
+
+首次合并上游后的完整构建在996补丁的调用上下文处失败。只调整独立992中的设备引用释放位置，使上游`rule->is_bridge`参数补丁可原样应用；没有修改996。之后窄编译复现了精确逆向992时的重叠上下文失败，尝试逆向整个996又被其既有上下文偏差拒绝。最终只在暂存副本中对一个已知调用参数做严格规范化，逆向/应用私有992后恢复bridge参数，再同步回prepared tree。异常数量或调用形态直接拒绝，三个Python用例覆盖往返恢复、旧基线和异常上下文。没有在真正准备树中移除上游bridge语义，也没有放宽patch fuzz。
+
+诊断构建`e051534025a0.h1tfzawt`退出0，镜像SHA-256为
+`46f910099b81fa0ca2f1505ad89bd97c93447edb032651985d3acfe553ee3e16`。
+窄编译`80216d4e39b9.vxlan-20261203T081829Z`退出0，8核、quota为max。
+最终probe-off构建`80216d4e39b9.1LVs2zDC`退出0，通过prepared-tree指纹核对并复用原树。两份CT实际rootfs均为364包，含Web/LuCI、GPY211C及VXLAN；只在显式VXLAN实验fragment增加tc-full用于QoS测量。内核ABI仍为`6.18.60~842ce5f9f2be42c555446dfb6ebbc051-r1`。host9个C测试程序和6个Python测试通过。
+
+最终镜像SHA-256为
+`0868e0610e8c2a53c2e07152f88ba3d584de9cce2f97e800bff0caa321f67b33`。
+刷前新导出的离机备份SHA-256为
+`5752489bc94db6614c15eb41c17bd0c22e3c4613957d1ec4ef75e56d6f55f18f`。
+板型、镜像哈希和sysupgrade-T退出0均有归档，使用默认保留配置的sysupgrade。
+
+最终运行`r43584-80216d4e39`，probe参数N，可写入口不存在，quarantine0。30项配置哈希与本轮开始前一致；GPY211C/carrier/default route正常，DUT到上游和1.1.1.1各2/2，.44确认首跳99.1后对外网3/3。Web根路径200，LuCI登录302、状态页200。专用HTTP seed服务停止，临时QoS未生效，重启恢复原mq及正常WED接入。原始日志、完整FOE、pcap、配置哈希、镜像与摘要在`output/vxlan-wan-isolation/`，备份和运行产物不提交Git。
+

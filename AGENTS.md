@@ -129,3 +129,13 @@
   WED's own `hw_lock`, and assignment must check that block under the same
   lock. Keep it latched until reboot; validate runtime reattachment refusal
   before relying on it for another hardware trial.
+- Section 12 verifies WED reattachment refusal and default GDM4/WAN versus
+  CPU table selection. HTB offload mode returned Resource busy and was never
+  entered; GDM2/PON physical ingress was not covered. Treat these as missing
+  isolation coverage, not passing negative tests. Return-path BIND remains
+  disabled until table reservation and all physical retargeting paths are
+  controlled and validated.
+- With upstream SMAC patch996 present, `ccs/check-vxlan.sh` normalizes only the
+  known overlapping prepare-call argument in staging copies, restores
+  `rule->is_bridge` before syncing, and rejects unexpected contexts. Keep that
+  upstream behavior and exact patch checks when iterating the private992.

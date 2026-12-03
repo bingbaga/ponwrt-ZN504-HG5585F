@@ -28,17 +28,19 @@
 
 ## Task1: Lab diagnostics and fixtures
 
-- [ ] RED tests for fixed WAN tuple and valid checksums, original fixtures unchanged, invalid variants refused.
-- [ ] Add WAN fixture selection, record constructed TX descriptor msgs, peek bounded80B FOE and WED-fence diagnostics.
-- [ ] Reject unsafe harness delay, distinguish write failure and partial submission; include tc-full in lab configuration.
-- [ ] Host suite and local syntax/patch checks, commit/push, CCS build probe-on image.
+- [x] RED tests for fixed WAN tuple and valid checksums, original fixtures unchanged, invalid variants refused.
+- [x] Add WAN fixture selection, record constructed TX descriptor msgs, peek bounded80B FOE and WED-fence diagnostics.
+- [x] Reject unsafe harness delay, distinguish write failure and partial submission; include tc-full in lab configuration.
+- [x] Host suite and local syntax/patch checks, commit/push, CCS build probe-on image.
 
 ## Task2: Hardware evidence
 
-- [ ] Flash preserving config, verify WED detached fence/re-probe refusal, reboot.
-- [ ] Send finite WAN physical fixtures in default and dynamic WAN/QoS modes; save full matching entries.
-- [ ] Run corresponding finite CPU fixtures after quiescing WAN and WED, correlate full keys and domains.
-- [ ] Conditional gate: if physical traffic reaches CPU table with the same key, record fail and do not implement return BIND. Otherwise separately plan owned CPU-output BIND test before integration.
-- [ ] Flash matching probe-off firmware, validate30config hashes/Web/PHY/routes/LAN external reachability, stop temporary processes.
-- [ ] Record measured limits and result, intended-file commit/push.
+- [x] Flash preserving config, verify WED detached fence/re-probe refusal, reboot.
+- [x] Measure default WAN and attempt dynamic WAN/QoS. HTB returned Resource busy; dynamic mode remains an explicit coverage gap.
+- [x] Run corresponding finite CPU fixtures after quiescing WAN and WED, correlate full keys and domains.
+- [x] Evaluate the conditional gate. NOT SATISFIED: dynamic WAN/QoS and PON ingress remain unverified; do not implement return BIND.
+- [x] Flash matching probe-off firmware, validate30config hashes/Web/PHY/routes/LAN external reachability, stop temporary processes.
+- [x] Record measured limits and result, intended-file commit/push.
 
+
+Production CPU-decapsulation/PPE reverse-NAT integration remains pending trusted-domain proof; this diagnostic stage did not enable it.
