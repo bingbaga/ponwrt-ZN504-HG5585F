@@ -661,3 +661,11 @@ ib2 0003e624, data 007f0000, DSA etype 8010
 同窗口物理LAN/WAN各8个同元组报文均在第一表`0xc84`、目的仍为199.100:4789，.44收到的DNAT包中没有物理来源标记。规则清除并读回成功，GDM1 TX随后重新关闭，设备按独立恢复流程重启，保留/WED隔离均恢复默认。原始DMA记录、FOE、.44 pcap和解析断言在`output/vxlan-return-domain/nat-trial-1/`及相邻pcap。
 
 **边界：这证明CPU回注→第二表反向地址改写→真实LAN出口的硬件能力，尚不是实际VXLAN回程连接的卸载验收。** 输入是固定诊断内层帧，UDP校验和为0；尚未覆盖非零UDP校验和、TCP、MTU/分片、真实Linux VXLAN skb及长期连接。生产接入还需将内核批准的flow规则与VXLAN设备/VNI、conntrack/NAT动作和生命周期绑定，处理首包学习、规则撤销、邻居变化及软件回退。不能直接把固定探针扩展为任意skb回注接口。
+
+### 13.7 最终恢复普通运行
+
+最终probe-off镜像构建`e434c8b7d5a9.e5pgcTeo`退出0，SHA256为`c6b7103d687a031557ea41a23470532eba09185d87b56347c4793a4faa74ed2d`。刷前新离机备份SHA256为`c40ea4db65b3df8e7b7331a38a3c559744b67c20ac4f5dcea5cff328100912dc`，板型/镜像校验/`sysupgrade -T`通过，默认保留配置刷入。运行`r43593-e434c8b7d5`，30项配置哈希与最初相同。
+
+可写诊断入口已不存在，probe=N，NPU RX恢复Y，parked/reserved/WED fence均0，PON和默认mq已恢复。GPY211C驱动绑定且carrier1，默认路由经199.1，DUT到网关及1.1.1.1各2/2；.44核对源99.179/首跳99.1后到外网3/3。Web根路径200，实际LuCI表单登录及认证后状态页均200。实验规则和TX隔离没有遗留；独立补丁及约束已提交推送。
+
+本轮结束于保留域、CPU专属BIND和固定LAN DNAT硬件路径验证。尚未完成真实VXLAN连接的回程接入、通用flow/conntrack生命周期和长期稳定性验收，生产回程继续软件处理。
