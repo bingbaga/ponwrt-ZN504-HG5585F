@@ -603,3 +603,43 @@ GDM2/PON仍有指向硬件PPE2的配置，现有实验室没有有效光链路�
 板型、镜像哈希和sysupgrade-T退出0均有归档，使用默认保留配置的sysupgrade。
 
 最终运行`r43584-80216d4e39`，probe参数N，可写入口不存在，quarantine0。30项配置哈希与本轮开始前一致；GPY211C/carrier/default route正常，DUT到上游和1.1.1.1各2/2，.44确认首跳99.1后对外网3/3。Web根路径200，LuCI登录302、状态页200。专用HTTP seed服务停止，临时QoS未生效，重启恢复原mq及正常WED接入。原始日志、完整FOE、pcap、配置哈希、镜像与摘要在`output/vxlan-wan-isolation/`，备份和运行产物不提交Git。
+
+## 13. 动态 WAN 角色冲突和第二表保留（2026-12-03）
+
+### 13.1 实际进入动态 WAN/QoS
+
+新增设备角色诊断证实：pon0 为 GDM2，WAN=1，即使没有 carrier，注册设备仍被 `airoha_get_wan_gdm_dev()` 选中。HTB 的 GDM3/4 晋升分支看到 GDM2 所有者便返回 EBUSY。adminDOWN 后该 WAN 标志仍在，不能靠关闭接口释放角色。
+
+独立992和新增overlay提供仅 root/CAP_NET_ADMIN、boot probe 模式可用的 `park_pon`。必须所有 PON 设备 adminDOWN、无 carrier、端口 users0 且没有 TX_QOS，才清除 PON 的 WAN 角色；PON 重新打开被锁存拒绝直到重启。实测 adminUP 拒绝，adminDOWN 后停用成功，随后真正创建了 offloaded HTB。GDM4 的 WAN/TX_QOS 均为1，forwarding从4444变为8888；没有绕过活跃PON互斥。
+
+同元组有限物理 WAN 报文 `199.1:55237→199.100:4789` 从默认模式的 `0xc84` 改为 `0x2c84`，与此前CPU第二表回注的索引相同。pcap确认实际收到报文。因此**未保留的第二表确实不是 CPU 独占域**，不是仅从源码推测的风险。
+
+### 13.2 锁存第二表并拒绝入口迁移
+
+`reserve_return` 要求PON已停用、PPE初始化、无BIND/软件shadow、无NPU及WED消费者，并保留现有自动BIND隔离。GDM2关闭RX通道并保持DROP，GDM1/3/4固定第一表，第二表的物理转发请求在中央设置函数被改为DROP；PON重开、GDM2 loopback、QoS晋升和PPE/NPU重初始化被拒绝。所有保留均持续到重启，读回失败也不释放。
+
+第一份实验固件实测保留后：GDM1/3/4低16位均4444，GDM2为ffff，PON RX=0、loopback使能位=0。物理LAN学习为第一表`0x1b3c`，WAN同元组为第一表`0xc84`，第二表`0x2c84`读回全0；pcap同时确认LAN和WAN实际入包。PON重开及HTB晋升均返回EBUSY，寄存器保持原值。GDM2没有有效光链路，当前证据是RX硬件门控和重开互斥，**没有声称做过真实光口报文负例**；GDM3也没有独立接线发流证据。
+
+### 13.3 运行时负例发现的两个缺口及修复
+
+仅WED fence不足：运行时重载mt7915e时，WED被拒绝，但其独立98K NPU RX仍可初始化。新增 `airoha_ppe_get_dev()/put_dev()` 外部消费者计数，与保留发布共用flow mutex，保留拒绝已有消费者并拒绝后续消费者取得PPE引用。98K发布后的transport在卸载时保留DMA和引用，不能把卸载当成排空；实测external_users仍1，保留正确拒绝。因此probe构建从冷启动设`npu_enable=0`，普通probe-off构建恢复1，原mt76上游源文件不直接修改。
+
+冷启动NPU RX禁用后external_users=0，保留成功。运行时显式 `modprobe mt7915e npu_enable=1` 后NPU offload返回不支持、WED被拒绝、external_users仍0。Wi-Fi驱动可继续以普通路径加载，不代表NPU接入成功。
+
+另一个实测缺口是`stop`曾清除probe.isolated，但保留标志仍1。已修复为保留或probe任一隔离都阻止自动BIND；stop也保留isolated1。主机RED→GREEN及设备重试均覆盖了这一行为。
+
+### 13.4 后续准入门槛
+
+已提交固定CPU输出探针`bind_cpu`，只对已隔离保留域内的固定WAN元组和`0x2c84`安装短时CPU输出规则，将目的端口改为4790；没有LAN输出动作、任意元组或寄存器参数。四GDM TX门控及全DMA quarantine保持到重启，规则在同步有限窗口结束时清零并读回，失败停PPE。必须同时观察CPU改写正例和物理同元组未改写负例，才能继续讨论LAN输出及生产反向NAT规则归属。
+
+当前生产回程仍为Linux VXLAN解封装、软件反向NAT及转发，尚未实现生产回程PPE BIND；不能把UNB分表、保留标志或CPU输出探针编译成功报告成回程卸载完成。
+
+### 13.5 CPU输出BIND同元组判别通过
+
+固件`r43591-fff2a98041`，构建`fff2a980413c.z8ZfoCSB`退出0、8核，复用已准备内核；实际CT rootfs364包及Web/GPY211C/内核ABI检查通过。镜像SHA256为`511856c0b1cbaf0a24be1f5f265e2d516d2353d9416eaeba9053a1910d642d45`，新离机配置备份为`1739290ad2f551aa83196893a7daa41700d221d0fa291d5a9e798c0adb86de90`，板型、哈希、sysupgrade-T通过后默认保留配置刷入，30项配置哈希未变。
+
+固定六帧学习后，在第二表`0x2c84`写入CPU输出BIND并逐字读回相等：原目的4789、新目的4790，ACT输出CDM2。随后2个CPU包实际返回`reason22`，目的4790且TTL从64减为63。同期物理LAN/WAN各8个完全相同IP/UDP元组入包，16/16保持目的4789，全部在第一表`0xc84`；CPU回包seq23/25与物理包seq24/26起交错，证明不是先关闭物理入口再比较。payload末字节仅用于标注输入来源，不参与授权。
+
+BIND写入、读回及清除错误均0，清除后第二表无残留BIND；四个物理TX bitmap实测全部0，全DMA丢弃保持到自动重启。原始完整FOE、DMA记录和解析结果保存在`output/vxlan-return-domain/bind-trial-1/`。第一次启动脚本因DUT没有nohup而未执行，已改从.44持久SSH启动；失败尝试不计入通过次数。
+
+以上通过的是固定CPU输出动作的授权域判别。下一步使用固定`nat_lan`实验把同元组目的IPv4地址反向改写到LAN客户端99.179，调用既有DSA出口准备函数，从真实邻居/FDB取得MAC及端口，只有限打开GDM1 TX，其余物理TX仍封闭；规则在有限窗口后清除并关闭GDM1，失败停PPE。真实Linux VXLAN解封装接入及通用conntrack归属仍未完成。

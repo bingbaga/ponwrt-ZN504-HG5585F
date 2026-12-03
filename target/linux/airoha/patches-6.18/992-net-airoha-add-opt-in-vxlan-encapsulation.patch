@@ -659,3 +659,14 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  	module_put(THIS_MODULE);
  	put_device(eth->dev);
  }
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.h
++++ b/drivers/net/ethernet/airoha/airoha_eth.h
+@@ -791,6 +791,7 @@
+ 
+ 	struct airoha_ppe *ppe;
+ 	bool vxlan_reinject_wed_blocked;
++	bool vxlan_return_lab_lan;
+ 	bool vxlan_lab_pon_parked;
+ 	bool vxlan_return_reserved;
+ 	unsigned int vxlan_external_users;

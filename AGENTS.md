@@ -139,3 +139,24 @@
   known overlapping prepare-call argument in staging copies, restores
   `rule->is_bridge` before syncing, and rejects unexpected contexts. Keep that
   upstream behavior and exact patch checks when iterating the private992.
+- Section13 records the resolved dynamic WAN ownership conflict and explicit
+  reservation controls. An inactive PON can be parked only with adminDOWN,
+  no carrier, no port users and no TX QoS; keep reopening blocked until reboot.
+  Dynamic GDM4 HTB was measured selecting the same second-table index as CPU
+  injection. Never use an unreserved second table for return authorization.
+- WED fencing does not fence mt7915's independent 98K NPU RX transport.
+  Reservation must exclude all external PPE consumers under the same flow
+  mutex used to publish the reservation. Published98K transport references
+  survive unload because DMA drain is unproven; never force-clear the count.
+  Decap-probe images must cold-boot with NPU RX disabled, and reject runtime
+  reattachment even if explicitly requested. Ordinary images retain NPU RX.
+- Reservation must remain latched and block automatic BIND across `stop` and
+  errors. A CPU-output-only discrimination probe may run only after physical
+  forwarding readback, PON/QoS/WED/NPU reentry refusal and actual ingress
+  negatives pass. Keep all physical TX closed during the probe, bound its
+  lifetime, invalidate/read back the entry, and reboot to release quarantine.
+  The fixed `nat_lan` successor may open only GDM1 TX after exact CPU-only
+  BIND discrimination passes, with the other physical TX gates closed, a
+  resolved LAN neighbour/DSA port and confirmed rule cleanup before reboot.
+  A successful CPU-output probe alone does not authorize production LAN
+  output, overlapping VXLAN tenants or generic return NAT rules.

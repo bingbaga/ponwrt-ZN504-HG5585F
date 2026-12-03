@@ -1,3 +1,4 @@
+#include "airoha_vxlan_return_probe.h"
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Private, fixed-packet entry; ordinary ndo/PON traffic cannot select it. */
 int airoha_vxlan_reinject_xmit(struct airoha_ppe *ppe,
@@ -22,7 +23,10 @@ int airoha_vxlan_reinject_xmit(struct airoha_ppe *ppe,
 	    !airoha_vxlan_reinject_tx_allowed(ppe))
 		return -EPERM;
 	for (i = 1; i <= 4; i++)
-		if (airoha_fe_rr(dev->eth, REG_GDM_TXCHN_EN(i)))
+		if (!airoha_vxlan_return_tx_gate_allowed(
+		    READ_ONCE(dev->eth->vxlan_return_reserved),
+		    READ_ONCE(dev->eth->vxlan_return_lab_lan), i,
+		    airoha_fe_rr(dev->eth, REG_GDM_TXCHN_EN(i))))
 			return -EPERM;
 	err = airoha_vxlan_reinject_build_profile(&frame, owner->dev_addr, variant,
 						 profile);

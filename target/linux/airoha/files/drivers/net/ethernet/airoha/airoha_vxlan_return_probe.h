@@ -12,4 +12,9 @@ static inline bool airoha_vxlan_return_probe_admit(const struct airoha_vxlan_ret
         g->routes_safe && g->tx_blocked && !g->external_users &&
         g->hash >= 0x2000 && g->hash < 0x4000;
 }
+static inline bool airoha_vxlan_return_tx_gate_allowed(bool reserved, bool lan,
+                                                     unsigned int port, u32 gate)
+{
+ return !gate || (reserved && lan && port == 1 && gate == 0xffffffff);
+}
 #endif

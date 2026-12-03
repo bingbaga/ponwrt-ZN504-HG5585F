@@ -1,17 +1,23 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "airoha_vxlan_return_probe.h"
 
-/* A fixed CPU-output-only rule. No LAN output, caller tuple, or action input.
+/* Fixed discrimination/DNAT rules; no caller tuple or arbitrary action input.
  * Both physical sources remain live for simultaneous same-tuple negatives.
  * The independent DUT watchdog must reboot after the all-DMA quarantine.
  */
-static int airoha_vxlan_return_probe_start(struct airoha_vxlan *v, int ifindex)
+static int airoha_vxlan_return_probe_start(struct airoha_vxlan *v, int ifindex,
+                                           bool lan)
 {
  struct airoha_vxlan_decap_probe *p = &v->probe;
  struct airoha_eth *eth = v->ppe->eth;
  struct airoha_vxlan_return_probe_gate g = {};
  struct airoha_foe_entry entry = {}, zero = {}, *hwe;
  struct net_device *owner;
+ struct airoha_gdm_dev *egress = NULL;
+ struct airoha_flow_data data = {};
+ struct neighbour *neigh;
+ struct net_device *bridge;
+ __be32 client = cpu_to_be32(0xc0a863b3);
  unsigned int i;
  int err, cleanup;
  bool submitted = false;
@@ -69,23 +75,60 @@ static int airoha_vxlan_return_probe_start(struct airoha_vxlan *v, int ifindex)
   err = -EINVAL;
   goto unlock;
  }
- entry.ib1 = FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE, AIROHA_FOE_STATE_BIND) |
-  FIELD_PREP(AIROHA_FOE_IB1_BIND_PACKET_TYPE, PPE_PKT_TYPE_IPV4_HNAPT) |
-  AIROHA_FOE_IB1_BIND_UDP | AIROHA_FOE_IB1_BIND_TTL;
- entry.ipv4.orig_tuple = hwe->ipv4.orig_tuple;
- entry.ipv4.new_tuple = entry.ipv4.orig_tuple;
- /* A hit is observable only as a CPU return with the destination port
-  * changed to4790. No physical output is possible during this probe.
-  */
- entry.ipv4.new_tuple.dest_port = 4790;
- entry.ipv4.ib2 = FIELD_PREP(AIROHA_FOE_IB2_PORT_AG, 0x1f) |
-  FIELD_PREP(AIROHA_FOE_IB2_PSE_PORT, FE_PSE_PORT_CDM2);
- entry.ipv4.data = FIELD_PREP(AIROHA_FOE_SHAPER_ID, 0x7f);
- entry.ipv4.l2.common.dest_mac_hi = get_unaligned_be32(owner->dev_addr);
- entry.ipv4.l2.common.dest_mac_lo = get_unaligned_be16(owner->dev_addr + 4);
- entry.ipv4.l2.common.src_mac_hi = 0x0272696e;
- entry.ipv4.l2.src_mac_lo = 0x6a01;
- entry.ipv4.l2.common.etype = ETH_P_IP;
+ if (lan) {
+  bridge = __dev_get_by_name(&init_net, "br-lan");
+  if (!bridge || !netif_is_bridge_master(bridge)) {
+   err = -ENODEV;
+   goto unlock;
+  }
+  neigh = neigh_lookup(&arp_tbl, &client, bridge);
+  if (!neigh) {
+   err = -EHOSTUNREACH;
+   goto unlock;
+  }
+  read_lock_bh(&neigh->lock);
+  if (!(neigh->nud_state & NUD_VALID)) {
+   read_unlock_bh(&neigh->lock);
+   neigh_release(neigh);
+   err = -EHOSTUNREACH;
+   goto unlock;
+  }
+  ether_addr_copy(data.eth.h_dest, neigh->ha);
+  read_unlock_bh(&neigh->lock);
+  neigh_release(neigh);
+  ether_addr_copy(data.eth.h_source, bridge->dev_addr);
+  err = airoha_ppe_foe_entry_prepare(eth, &entry, bridge,
+      PPE_PKT_TYPE_IPV4_HNAPT, &data, IPPROTO_UDP, 0, &egress, false);
+  if (err)
+   goto unlock;
+  if (!egress || egress->port->id != AIROHA_GDM1_IDX ||
+      !airoha_is_lan_gdm_dev(egress) ||
+      FIELD_GET(AIROHA_FOE_IB2_PSE_PORT, entry.ipv4.ib2) != FE_PSE_PORT_GDM1) {
+   err = -EOPNOTSUPP;
+   goto unlock;
+  }
+  entry.ipv4.orig_tuple = hwe->ipv4.orig_tuple;
+  entry.ipv4.new_tuple = entry.ipv4.orig_tuple;
+  entry.ipv4.new_tuple.dest_ip = 0xc0a863b3;
+ } else {
+  entry.ib1 = FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE, AIROHA_FOE_STATE_BIND) |
+   FIELD_PREP(AIROHA_FOE_IB1_BIND_PACKET_TYPE, PPE_PKT_TYPE_IPV4_HNAPT) |
+   AIROHA_FOE_IB1_BIND_UDP | AIROHA_FOE_IB1_BIND_TTL;
+  entry.ipv4.orig_tuple = hwe->ipv4.orig_tuple;
+  entry.ipv4.new_tuple = entry.ipv4.orig_tuple;
+  /* A hit is observable only as a CPU return with the destination port
+   * changed to4790. No physical output is possible during this probe.
+   */
+  entry.ipv4.new_tuple.dest_port = 4790;
+  entry.ipv4.ib2 = FIELD_PREP(AIROHA_FOE_IB2_PORT_AG, 0x1f) |
+   FIELD_PREP(AIROHA_FOE_IB2_PSE_PORT, FE_PSE_PORT_CDM2);
+  entry.ipv4.data = FIELD_PREP(AIROHA_FOE_SHAPER_ID, 0x7f);
+  entry.ipv4.l2.common.dest_mac_hi = get_unaligned_be32(owner->dev_addr);
+  entry.ipv4.l2.common.dest_mac_lo = get_unaligned_be16(owner->dev_addr + 4);
+  entry.ipv4.l2.common.src_mac_hi = 0x0272696e;
+  entry.ipv4.l2.src_mac_lo = 0x6a01;
+  entry.ipv4.l2.common.etype = ETH_P_IP;
+ }
  p->return_hash = g.hash;
  /* Even a failed commit may have changed SRAM: always invalidate it. */
  submitted = true;
@@ -99,7 +142,13 @@ static int airoha_vxlan_return_probe_start(struct airoha_vxlan *v, int ifindex)
  p->return_bind_error = err;
  spin_unlock_bh(&ppe_lock);
  if (!err) {
-  for (i = 0; i < 2; i++) {
+  if (lan) {
+   WRITE_ONCE(eth->vxlan_return_lab_lan, true);
+   airoha_fe_wr(eth, REG_GDM_TXCHN_EN(1), 0xffffffff);
+   if (airoha_fe_rr(eth, REG_GDM_TXCHN_EN(1)) != 0xffffffff)
+    err = -EIO;
+  }
+  for (i = 0; !err && i < 2; i++) {
    u32 msgs[2];
 
    err = airoha_vxlan_reinject_xmit(v->ppe, owner, 1, 0, 1, msgs);
@@ -114,6 +163,14 @@ static int airoha_vxlan_return_probe_start(struct airoha_vxlan *v, int ifindex)
  spin_lock_bh(&ppe_lock);
 unlock:
  if (submitted) {
+  if (lan) {
+   airoha_fe_wr(eth, REG_GDM_TXCHN_EN(1), 0);
+   if (airoha_fe_rr(eth, REG_GDM_TXCHN_EN(1))) {
+    airoha_vxlan_fail_closed(v);
+    err = -EIO;
+   }
+   WRITE_ONCE(eth->vxlan_return_lab_lan, false);
+  }
   cleanup = airoha_ppe_foe_commit_entry(v->ppe, &zero, g.hash, true);
   hwe = cleanup ? NULL : airoha_ppe_foe_get_entry_locked(v->ppe, g.hash);
   if (!hwe || (hwe->ib1 & AIROHA_FOE_IB1_BIND_STATE))
