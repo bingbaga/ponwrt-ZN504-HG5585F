@@ -433,7 +433,7 @@ Decapsulation is deliberately not advertised without VNI-key validation.
 
 --- a/drivers/net/ethernet/airoha/airoha_wed.h
 +++ b/drivers/net/ethernet/airoha/airoha_wed.h
-@@ -20,6 +20,7 @@ int airoha_wed_flow_add(int index);
+@@ -20,5 +20,6 @@ int airoha_wed_flow_add(int index);
  void airoha_wed_flow_remove(int index);
  bool airoha_wed_is_active(struct airoha_eth *eth, u8 idx);
 +bool airoha_wed_block_attach(struct airoha_eth *eth);
@@ -469,7 +469,7 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  		if (hw->wed_dev) {
  			dev_warn(device,
  				 "wed assign: WED%d is already attached\n",
-@@ -1463,6 +1470,29 @@ bool airoha_wed_is_active(struct airoha_eth *eth, u8 idx)
+@@ -1463,6 +1470,30 @@ bool airoha_wed_is_active(struct airoha_eth *eth, u8 idx)
  	return hw && hw->airoha == eth && READ_ONCE(hw->wed_dev) != NULL;
  }
  
