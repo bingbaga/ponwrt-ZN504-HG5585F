@@ -105,17 +105,22 @@ airoha_vxlan_return_flow_lookup(struct airoha_vxlan *v, struct net_device *idev,
  unsigned int i;
 
  RCU_LOCKDEP_WARN(!rcu_read_lock_held(), "VXLAN return flow lookup without RCU");
+ WRITE_ONCE(v->ret.flow_stage, 1);
  if (!v->ret.lookup)
   return NULL;
  entries = rcu_dereference(idev->nf_hooks_ingress);
  if (!entries)
   return NULL;
+ WRITE_ONCE(v->ret.flow_stage, 2);
  ops = nf_hook_entries_get_hook_ops(entries);
  for (i = 0; i < entries->num_hook_entries; i++) {
   if (ops[i]->hook_ops_type != NF_HOOK_OP_NFT_FT || ops[i]->priority != 0 ||
       !entries->hooks[i].priv)
    continue;
+  WRITE_ONCE(v->ret.flow_stage, 3);
   found = v->ret.lookup(entries->hooks[i].priv, &tuple);
+  if (found)
+   WRITE_ONCE(v->ret.flow_stage, 4);
   if (!found || found->tuple.dir != FLOW_OFFLOAD_DIR_REPLY ||
       found->tuple.mtu < len || found->tuple.encap_num ||
       found->tuple.bridge_path || found->tuple.dscp || found->tuple.bridge_vlan ||
@@ -127,6 +132,7 @@ airoha_vxlan_return_flow_lookup(struct airoha_vxlan *v, struct net_device *idev,
       test_bit(NF_FLOW_TEARDOWN, &flow->flags) || test_bit(NF_FLOW_CLOSING, &flow->flags) ||
       (__s32)(READ_ONCE(flow->timeout) - (u32)jiffies) <= 0)
    continue;
+  WRITE_ONCE(v->ret.flow_stage, 5);
   if (match)
    return NULL; /* Multiple flowtables must not compete for one lease. */
   match = flow;
@@ -190,14 +196,20 @@ static unsigned int airoha_vxlan_return_post(void *priv, struct sk_buff *skb,
  u8 buf[28];
  unsigned int count = 0, offset;
 
+ WRITE_ONCE(v->ret.post_count, READ_ONCE(v->ret.post_count) + 1);
+ WRITE_ONCE(v->ret.post_stage, 1);
+ WRITE_ONCE(v->ret.post_iif, skb->skb_iif);
  if (!READ_ONCE(v->ret.enabled) || !state->out || skb->mark ||
      skb_is_gso(skb) || skb_vlan_tag_present(skb) ||
      !airoha_vxlan_return_domain_ok(v))
   return NF_ACCEPT;
+ WRITE_ONCE(v->ret.post_stage, 2);
  ct = nf_ct_get(skb, &info);
+ WRITE_ONCE(v->ret.post_status, ct ? READ_ONCE(ct->status) : 0);
  if (!ct || CTINFO2DIR(info) != IP_CT_DIR_REPLY ||
      !airoha_vxlan_return_ct_ok(v, ct))
   return NF_ACCEPT;
+ WRITE_ONCE(v->ret.post_stage, 3);
  orig = &ct->tuplehash[IP_CT_DIR_ORIGINAL].tuple;
  reply = &ct->tuplehash[IP_CT_DIR_REPLY].tuple;
  offset = skb_network_offset(skb);
@@ -206,9 +218,11 @@ static unsigned int airoha_vxlan_return_post(void *priv, struct sk_buff *skb,
         ntohl(reply->src.u3.ip), ntohl(orig->src.u3.ip),
         ntohs(reply->src.u.udp.port), ntohs(orig->src.u.udp.port)))
   return NF_ACCEPT;
+ WRITE_ONCE(v->ret.post_stage, 4);
  idev = dev_get_by_index_rcu(&init_net, skb->skb_iif);
  if (!idev || !netif_is_vxlan(idev))
   return NF_ACCEPT;
+ WRITE_ONCE(v->ret.post_stage, 5);
  key.src_ip = ntohl(reply->src.u3.ip);
  key.dest_ip = ntohl(reply->dst.u3.ip);
  key.src_port = ntohs(reply->src.u.udp.port);
@@ -216,6 +230,7 @@ static unsigned int airoha_vxlan_return_post(void *priv, struct sk_buff *skb,
  flow = airoha_vxlan_return_flow_lookup(v, idev, ct, &key, skb->len - offset, &flowtable);
  if (!flow)
   return NF_ACCEPT;
+ WRITE_ONCE(v->ret.post_stage, 6);
  candidate = kzalloc(sizeof(*candidate), GFP_ATOMIC);
  if (!candidate)
   return NF_ACCEPT;
@@ -534,6 +549,9 @@ static int airoha_vxlan_return_show(struct seq_file *m, void *unused)
   return -ENODEV;
  for (i = 0; i < RETURN_COUNTERS; i++)
   seq_printf(m, "%s %lld\n", names[i], atomic64_read(&v->ret.counters[i]));
+ seq_printf(m, "post_count %u post_stage %u post_iif %u post_status %x flow_stage %u\n",
+  READ_ONCE(v->ret.post_count), READ_ONCE(v->ret.post_stage), READ_ONCE(v->ret.post_iif),
+  READ_ONCE(v->ret.post_status), READ_ONCE(v->ret.flow_stage));
  spin_lock_bh(&ppe_lock);
  seq_printf(m, "enabled %u observe %u ifindex %u vni %u epoch %u\n",
   v->ret.enabled, v->ret.observe, v->ret.vdev ? v->ret.vdev->ifindex : 0,
