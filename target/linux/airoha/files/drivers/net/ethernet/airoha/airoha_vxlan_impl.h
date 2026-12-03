@@ -831,6 +831,7 @@ static int airoha_vxlan_debug_show(struct seq_file *m, void *unused)
 DEFINE_SHOW_ATTRIBUTE(airoha_vxlan_debug);
 
 #include "airoha_vxlan_decap_impl.h"
+#include "airoha_vxlan_domain_impl.h"
 
 static int airoha_vxlan_tables_show(struct seq_file *m, void *unused)
 {
@@ -915,6 +916,8 @@ static void airoha_vxlan_init(struct airoha_ppe *ppe)
 			    &airoha_vxlan_debug_fops);
 	debugfs_create_file("vxlan_tables", 0400, ppe->debugfs_dir, ppe,
 			    &airoha_vxlan_tables_fops);
+	debugfs_create_file("vxlan_domains", 0400, ppe->debugfs_dir, ppe,
+			    &airoha_vxlan_domains_fops);
 	if (vxlan_decap_probe)
 		debugfs_create_file("vxlan_decap", 0600, ppe->debugfs_dir, ppe,
 				    &airoha_vxlan_decap_fops);
