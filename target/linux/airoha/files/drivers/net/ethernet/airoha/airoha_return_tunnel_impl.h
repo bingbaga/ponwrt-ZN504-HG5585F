@@ -52,7 +52,7 @@ static bool airoha_return_tunnel_read(struct net_device *dev,
       READ_ONCE(t->fwmark) || READ_ONCE(t->encap.type) != TUNNEL_ENCAP_NONE ||
       !ip_tunnel_flags_subset(t->parms.i_flags, allowed) ||
       !ip_tunnel_flags_subset(t->parms.o_flags, allowed) ||
-      t->parms.iph.protocol != (gre ? IPPROTO_GRE : IPPROTO_IPIP) ||
+      !airoha_return_ip_protocol_ok(gre, t->parms.iph.protocol) ||
       t->parms.link < 0)
    return false;
   id->kind = gre ? AIROHA_RETURN_GRE : AIROHA_RETURN_IPIP;

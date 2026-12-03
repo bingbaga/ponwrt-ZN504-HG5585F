@@ -5,6 +5,14 @@
 enum airoha_return_tunnel_kind {
  AIROHA_RETURN_VXLAN = 1, AIROHA_RETURN_GRE, AIROHA_RETURN_IPIP,
 };
+/* IPIP's default protocol0 admits multiple payload protocols in Linux.
+ * The return packet validator still admits IPv4/UDP only, so0 and4 are
+ * equivalent for this path; IPv6/MPLS skb protocols never enter it.
+ */
+static inline bool airoha_return_ip_protocol_ok(bool gre, u32 proto)
+{
+ return gre ? proto == 47 : proto == 0 || proto == 4;
+}
 struct airoha_return_tunnel {
  u32 kind, local, remote, id, out_key, link, options;
 };
