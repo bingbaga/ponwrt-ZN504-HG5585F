@@ -43,3 +43,8 @@ probe=N、NPU RX=Y、parked/reserved/WED fence均0、PON恢复。GPY211C已绑�
 另在普通固件复测WAN DNAT：开发机8.20经8.1访问199.100:40022，RouterOS转发时源变199.1:40021；DUT目的改为99.179:40023。4000/4000、0丢失/重复/内容错误，PPE1bf4为入向DNAT BIND，9f4为回复源地址/端口还原BIND，conntrack HW_OFFLOAD。首轮测试规则因链名dnat为nft保留词而加载失败，4000包未收到；修正为pre_test并清理旧CT后重测，失败轮次不计入通过。最终临时DNAT规则已撤销。
 
 普通NAT不依赖本轮实验开关；GRE/IPIP回复PPE路径需要专用probe镜像与独占域，普通固件保持关闭。GRE/IPIP原生硬件封装/解封装仍未补齐，当前客户端REA配置存在但工具未加载，需要重连MCP客户端后继续CCS REA分析。已完成部分是CPU解封装后PPE回复NAT/转发，并非隧道两方向完全硬件化。
+
+
+## 2026-12-04 REA恢复更新
+
+已按用户要求直接通过CCS既有Docker中的REA CLI继续，取得新的Ghidra Evidence；前文“客户端未加载工具”的阻塞已解除。已恢复无key三层GRE模板生成/FOE action6格式并实现未接入MMIO的离线编码器。IPIP原生模板仍缺证据。详见[原生封装分析](an7581-gre-ipip-native-assessment.md)。本次未刷机，普通固件状态不受影响。
