@@ -276,10 +276,11 @@ Decapsulation is deliberately not advertised without VNI-key validation.
 
 --- a/drivers/net/ethernet/airoha/airoha_eth.h
 +++ b/drivers/net/ethernet/airoha/airoha_eth.h
-@@ -759,6 +759,11 @@
+@@ -759,6 +759,12 @@
  bool airoha_vxlan_decap_receive(struct airoha_ppe *ppe, struct sk_buff *skb,
  				const struct airoha_vxlan_decap_frame *frame);
  
++bool airoha_vxlan_reinject_quarantined(struct airoha_ppe *ppe);
 +bool airoha_vxlan_reinject_tx_allowed(struct airoha_ppe *ppe);
 +int airoha_vxlan_reinject_xmit(struct airoha_ppe *ppe,
 +			     struct net_device *owner, unsigned int ppe_id,
@@ -392,3 +393,29 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  		airoha_qdma_rmw(qdma, REG_TX_CPU_IDX(qid),
  				TX_RING_CPU_IDX_MASK,
  				FIELD_PREP(TX_RING_CPU_IDX_MASK, index));
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.c
++++ b/drivers/net/ethernet/airoha/airoha_eth.c
+@@ -2496,6 +2496,10 @@
+ 		return -EBUSY;
+ 	}
+ 
++	/* Do not reopen an egress path while experiment frames may be queued. */
++	if (airoha_vxlan_reinject_quarantined(dev->eth->ppe))
++		return -EBUSY;
++
+ 	if (test_bit(AIROHA_DEV_F_PON, &dev->flags) &&
+ 	    (!dev->pon_link_ops || !dev->pon_link_priv)) {
+ 		/* PON GDM2 requires a registered line controller. */
+--- a/drivers/net/ethernet/airoha/airoha_eth.c
++++ b/drivers/net/ethernet/airoha/airoha_eth.c
+@@ -2636,6 +2636,9 @@
+ 	u32 val, pse_port, chan;
+ 	int i, src_port;
+ 
++	if (airoha_vxlan_reinject_quarantined(eth->ppe))
++		return -EBUSY;
++
+ 	src_port = eth->soc->ops.get_sport(port, dev->nbq);
+ 	if (src_port < 0)
+ 		return src_port;

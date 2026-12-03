@@ -2,6 +2,14 @@
 #include <linux/delay.h>
 #include "airoha_vxlan_reinject.h"
 
+bool airoha_vxlan_reinject_quarantined(struct airoha_ppe *ppe)
+{
+	struct airoha_vxlan *v = ppe->vxlan;
+
+	return v && READ_ONCE(v->probe.reinject) &&
+	       READ_ONCE(v->probe.state.quarantine);
+}
+
 bool airoha_vxlan_reinject_tx_allowed(struct airoha_ppe *ppe)
 {
 	struct airoha_vxlan *v = ppe->vxlan;
@@ -48,6 +56,7 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 	unsigned int i, j;
 	int err;
 
+	p->stage = 10;
 	if (ppe_id > 1 || ppe_id >= eth->soc->num_ppe || !rtnl_trylock())
 		return -EINVAL;
 	netdev = __dev_get_by_index(&init_net, ifindex);
@@ -80,6 +89,7 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 			err = -EBUSY;
 			goto out;
 		}
+	p->stage = 11;
 	err = airoha_vxlan_decap_isolate(v);
 	if (err)
 		goto out;
