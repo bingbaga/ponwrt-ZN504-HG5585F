@@ -26,6 +26,18 @@ def apply(root, decap=False):
     original = dts.read_text().split(MARKER, 1)[0].rstrip() + '\n'
     if 'FiberHome HG5585F CT' not in original:
         raise ValueError('VXLAN lab profile is restricted to HG5585F CT')
+    # Never start a retained 98K NPU RX consumer in a decap probe boot.
+    # Unload cannot establish DMA drain; the PPE reference fence must see 0.
+    mt76 = root / 'package/kernel/mt76/Makefile'
+    text = mt76.read_text()
+    prefix = 'MODPARAMS.mt7915e:=wed_enable=Y npu_enable='
+    matches = [line for line in text.splitlines() if prefix in line]
+    if len(matches) != 1 or matches[0].strip() not in (prefix + '0', prefix + '1'):
+        raise ValueError('unexpected mt7915e autoload parameter context')
+    selected = matches[0].split(prefix, 1)[0] + prefix + ('0' if decap else '1')
+    updated = text.replace(matches[0], selected, 1)
+    if updated != text:
+        mt76.write_text(updated)
     config.write_text(merged)
     append = APPEND
     if decap:

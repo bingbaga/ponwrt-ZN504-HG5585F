@@ -36,5 +36,7 @@ struct airoha_vxlan_decap_probe {
 	int peek_error;
 	bool peek_valid;
 	int tx_error[6];
+	u32 return_hash, return_tx;
+	int return_bind_error, return_remove_error;
 };
 #endif

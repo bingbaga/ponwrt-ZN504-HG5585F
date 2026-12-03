@@ -30,6 +30,9 @@ class LabProfile(unittest.TestCase):
             dts = tree / 'target/linux/airoha/dts/an7581-fiberhome-hg5585f-ct.dts'
             dts.parent.mkdir(parents=True)
             dts.write_text('/dts-v1/;\n/ { model = "FiberHome HG5585F CT"; };\n')
+            mt76 = tree / 'package/kernel/mt76/Makefile'
+            mt76.parent.mkdir(parents=True)
+            mt76.write_text('  MODPARAMS.mt7915e:=wed_enable=Y npu_enable=1\n')
             module.apply(tree)
             config = (tree / '.config').read_text()
             self.assertIn('CONFIG_PACKAGE_kmod-vxlan=y', config)
@@ -44,8 +47,10 @@ class LabProfile(unittest.TestCase):
             self.assertEqual(first, dts.read_text(), 'reapplying must not duplicate boot parameters')
             module.apply(tree, decap=True)
             self.assertIn('airoha_eth.vxlan_decap_probe=1', dts.read_text())
+            self.assertIn('npu_enable=0', mt76.read_text())
             module.apply(tree)
             self.assertNotIn('vxlan_decap_probe=1', dts.read_text())
+            self.assertIn('npu_enable=1', mt76.read_text())
 
 if __name__ == '__main__':
     unittest.main()

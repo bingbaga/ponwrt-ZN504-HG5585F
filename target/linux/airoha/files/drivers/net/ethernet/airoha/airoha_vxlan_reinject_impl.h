@@ -86,7 +86,8 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 	 * harness must close these devices (including this board's GDM4 WAN).
 	 */
 	for (i = 2; i < ARRAY_SIZE(eth->ports); i++)
-		if (eth->ports[i] && eth->ports[i]->users) {
+		if (eth->ports[i] && eth->ports[i]->users &&
+		    !READ_ONCE(eth->vxlan_return_reserved)) {
 			err = -EBUSY;
 			goto out;
 		}

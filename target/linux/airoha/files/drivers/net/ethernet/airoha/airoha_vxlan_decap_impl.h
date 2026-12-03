@@ -120,6 +120,9 @@ static int airoha_vxlan_decap_show(struct seq_file *m, void *unused)
 	for (i = 0; i < 6; i++)
 		seq_printf(m, "tx %u msgs %08x %08x error %d\n", i,
 			   copy->tx_msgs[i][0], copy->tx_msgs[i][1], copy->tx_error[i]);
+	seq_printf(m, "return_probe hash %x tx %u bind_error %d remove_error %d\n",
+		   copy->return_hash, copy->return_tx, copy->return_bind_error,
+		   copy->return_remove_error);
 	if (copy->peek_valid) {
 		seq_printf(m, "peek hash %x error %d words", copy->peek_hash,
 			   copy->peek_error);
@@ -500,6 +503,9 @@ static ssize_t airoha_vxlan_decap_write(struct file *file, const char __user *bu
  } else if (sscanf(command, "inject_wan %u %u %c", &ifindex, &port, &extra) == 2) {
   mutex_lock(&flow_offload_mutex);
   err = airoha_vxlan_reinject_start(v, ifindex, port, 1);
+ } else if (sscanf(command, "bind_cpu %u %c", &ifindex, &extra) == 1) {
+  mutex_lock(&flow_offload_mutex);
+  err = airoha_vxlan_return_probe_start(v, ifindex);
  } else if (sysfs_streq(command, "park_pon") ||
             sysfs_streq(command, "reserve_return")) {
   mutex_lock(&flow_offload_mutex);
