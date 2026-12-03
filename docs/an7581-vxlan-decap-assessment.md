@@ -470,7 +470,7 @@ CPU可选择第二张表且当前LAN/GDM1对照流量仍在第一张表，不能
 条件也未通过。没有继续实现CPU-output BIND规则，IPv4 VXLAN自动
 解封装保持软件路径。
 
-### 11.4 恢复和产物
+### 11.4 首次恢复和产物
 
 最终关闭探针的镜像来自版本`0c033770e6`，SHA-256为
 `7885eb65edb3d2f94fda01aafa7f6361ba897afc3925c61b02c0bcd3fce38e71`。
@@ -495,7 +495,7 @@ Web根路径200，LuCI空密码root表单登录302，登录后状态页200。
 最终复核发现两轮实测固件只瞬时读取WED active状态，没有与WED自己的
 `hw_lock`串行化。两轮脚本都先执行`wifi down`并卸载`mt7915e`，归档中
 没有重连证据；这个条件仍不能被表述成整个quarantine期间的不变量。
-它不改变已经捕获的hash和80字快照，但会削弱“所有可能的硬件入口均已
+它不改变已经捕获的hash和80字节快照，但会削弱“所有可能的硬件入口均已
 隔离”的证明，而本节本来就没有据此授权BIND。
 
 后续代码修正增加了reboot-latched WED attach block。实验入口在WED的
@@ -509,3 +509,38 @@ Web根路径200，LuCI空密码root表单登录302，登录后状态页200。
 最终`sysupgrade -T`记录保存了签名成功输出但没有单独保存退出码。因此
 结论依赖现有原始RX descriptor、提交计数、镜像签名和重启后版本的组合
 证据，不把这些限制描述成已经额外测量。
+
+### 11.6 WED修正后的构建与最终恢复
+
+WED修正提交`5b0790f813`首次构建因prepared-tree补丁指纹变化而拒绝
+复用；按正常prepare路径重试，发现新增hunk的行数写错，停在patch解析
+阶段。`6cf9266bb0`修正两处行数后，完整构建
+`6cf9266bb087.x1prjvvy`退出0。保留了toolchain、下载及ccache，内核补丁
+变化按OpenWrt依赖重新prepare；没有用手工touch绕过本次补丁不匹配。
+
+镜像SHA-256为
+`7ffd488b64edb02d65fd98ffdca519df043a4920e4e3f86b5c6e6e67e1ba82ea`。
+CT实际rootfs的362个包、Web/LuCI、MaxLinear和VXLAN文件检查通过，内核
+ABI仍为`6.18.60~842ce5f9f2be42c555446dfb6ebbc051-r1`。探针为关闭状态。
+
+`8f955edc97`仅更新窄编译脚本，把WED的C/header纳入暂存和prepared
+指纹。核对完整构建成功及其源补丁一致后更新旧窄编译基线，执行
+`8f955edc976a.vxlan-20261203T040431Z`退出0，exact reverse/apply覆盖
+新增WED文件，8核且CPU quota为`max`。该次Kbuild未重编以太网驱动，
+只有BTF宿主辅助工具生成。
+
+新镜像已下载到.44，核对板型和哈希，归档`sysupgrade -T`退出码0后保留
+配置刷入。刷前离机备份SHA-256为
+`cc53b88337b83c75a90cec964ac860faa782d432d753fb7a315d2c4fa00c994a`。
+最终运行`r43434-6cf9266bb0`，30项配置哈希一致；probe参数N，可写实验
+入口不存在，quarantine0。GPY211C以1Gbps全双工连接，默认路由经199.1，
+DUT到上游和1.1.1.1各2/2，.44经eth0/99.1到外网3/3。Web根路径200，
+LuCI登录302，登录后状态页200。
+
+本次只验证WED修正的host准入测试、完整固件编译和正常运行恢复，没有
+再次开启探针，也没有实测quarantine窗口中的WED重连拒绝。仍需该负例
+以及第二表的物理入口/动态WAN模式验证后，才能评估CPU-output BIND。
+TX descriptor单独归档和脚本状态/延迟检查留待下一次探针前补齐。
+产物位于`output/vxlan-reinject-wed-fix-image/`、
+`output/vxlan-reinject-wed-fix-check/`及
+`output/vxlan-reinject-wed-fix-device/`，备份继续不提交Git。

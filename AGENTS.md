@@ -124,3 +124,8 @@
   CPU-exclusive authorization domain. Do not add a CPU-output BIND path until
   a new matcher or physical-ingress negative tests covering those modes
   establish a trusted domain.
+- A one-time `airoha_wed_is_active()` read cannot exclude concurrent WED
+  attachment. Reinjection admission must latch the WED attach block under
+  WED's own `hw_lock`, and assignment must check that block under the same
+  lock. Keep it latched until reboot; validate runtime reattachment refusal
+  before relying on it for another hardware trial.
