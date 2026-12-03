@@ -499,6 +499,26 @@ static ssize_t airoha_vxlan_decap_write(struct file *file, const char __user *bu
  } else if (sscanf(command, "inject_wan %u %u %c", &ifindex, &port, &extra) == 2) {
   mutex_lock(&flow_offload_mutex);
   err = airoha_vxlan_reinject_start(v, ifindex, port, 1);
+ } else if (sysfs_streq(command, "park_pon") ||
+            sysfs_streq(command, "reserve_return")) {
+  mutex_lock(&flow_offload_mutex);
+  err = -EBUSY;
+  if (rtnl_trylock()) {
+   if (sysfs_streq(command, "park_pon")) {
+    err = airoha_vxlan_park_pon(ppe->eth);
+   } else if (!rcu_access_pointer(ppe->eth->npu) &&
+              list_empty(&ppe->wed_block_cb_list) &&
+              airoha_wed_block_attach(ppe->eth)) {
+    err = airoha_vxlan_decap_isolate(v);
+    if (!err) {
+     err = airoha_vxlan_reserve_ports(ppe->eth);
+     /* No automatic BIND in this acceptance stage, even on errors. */
+     if (err && !READ_ONCE(ppe->eth->vxlan_return_reserved))
+      v->probe.isolated = false;
+    }
+   }
+   rtnl_unlock();
+  }
  } else if (sysfs_streq(command, "fence_wed")) {
   mutex_lock(&flow_offload_mutex);
   err = airoha_wed_block_attach(ppe->eth) ? 0 : -EBUSY;

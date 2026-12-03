@@ -11,6 +11,7 @@ static int airoha_vxlan_domains_show(struct seq_file *m, void *unused)
 	struct airoha_vxlan *v = ppe->vxlan;
 	struct airoha_vxlan_domain_regs regs[2] = {};
 	u32 gdm_fwd[4], gdm_ingress[4], cdm_fwd[2];
+	u32 pon_rx, pon_loop;
 	u32 epoch, count, i, port;
 	unsigned long captured;
 	bool initialized, stopping, quarantine;
@@ -44,7 +45,40 @@ static int airoha_vxlan_domains_show(struct seq_file *m, void *unused)
 	}
 	for (i = 0; i < ARRAY_SIZE(cdm_fwd); i++)
 		cdm_fwd[i] = airoha_fe_rr(eth, REG_CDM_FWD_CFG(i + 1));
+	pon_rx = airoha_fe_rr(eth, REG_GDM_RXCHN_EN(2));
+	pon_loop = airoha_fe_rr(eth, REG_GDM_LPBK_CFG(2));
 	spin_unlock_bh(&ppe_lock);
+	seq_printf(m, "parked_pon %u return_reserved %u wed_fenced %u pon_rx %08x pon_loop %08x\n",
+		   READ_ONCE(eth->vxlan_lab_pon_parked),
+		   READ_ONCE(eth->vxlan_return_reserved),
+		   READ_ONCE(eth->vxlan_reinject_wed_blocked), pon_rx, pon_loop);
+	/* RTNL trylock preserves the existing flow->RTNL lock ordering. */
+	if (rtnl_trylock()) {
+		for (i = 0; i < ARRAY_SIZE(eth->ports); i++) {
+			struct airoha_gdm_port *p = eth->ports[i];
+			unsigned int j;
+
+			if (!p)
+				continue;
+			for (j = 0; j < ARRAY_SIZE(p->devs); j++) {
+				struct airoha_gdm_dev *d = p->devs[j];
+				struct net_device *n;
+
+				if (!d)
+					continue;
+				n = netdev_from_priv(d);
+				seq_printf(m, "device %s gdm %d wan %u pon %u tx_qos %u running %u carrier %u users %d\n",
+					   n->name, p->id,
+					   test_bit(AIROHA_DEV_F_WAN, &d->flags),
+					   test_bit(AIROHA_DEV_F_PON, &d->flags),
+					   test_bit(AIROHA_DEV_F_TX_QOS, &d->flags),
+					   netif_running(n), netif_carrier_ok(n), p->users);
+			}
+		}
+		rtnl_unlock();
+	} else {
+		seq_puts(m, "devices busy\n");
+	}
 	mutex_unlock(&flow_offload_mutex);
 
 	seq_printf(m, "version 1 jiffies %lu epoch %u initialized %u stopping %u quarantine %u ppes %u\n",

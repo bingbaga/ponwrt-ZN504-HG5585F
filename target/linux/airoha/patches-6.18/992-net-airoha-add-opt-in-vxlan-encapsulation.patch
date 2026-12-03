@@ -513,3 +513,96 @@ Decapsulation is deliberately not advertised without VNI-key validation.
 +		dev_put(tunnel.dev);
  
  	/* IPv4/IPv6 5-tuples can originate from a bridge flowtable too. */
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.h
++++ b/drivers/net/ethernet/airoha/airoha_eth.h
+@@ -791,6 +791,8 @@
+ 
+ 	struct airoha_ppe *ppe;
+ 	bool vxlan_reinject_wed_blocked;
++	bool vxlan_lab_pon_parked;
++	bool vxlan_return_reserved;
+ 	struct rhashtable flow_table;
+ 
+ 	struct reset_control_bulk_data rsts[AIROHA_MAX_NUM_RSTS];
+@@ -906,3 +908,6 @@
+ #endif
+ 
++int airoha_vxlan_park_pon(struct airoha_eth *eth);
++int airoha_vxlan_reserve_ports(struct airoha_eth *eth);
++
+ #endif /* AIROHA_ETH_H */
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.c
++++ b/drivers/net/ethernet/airoha/airoha_eth.c
+@@ -22,6 +22,7 @@
+ #include "airoha_regs.h"
+ #include "airoha_eth.h"
+ #include "airoha_wed.h"
++#include "airoha_vxlan_return_domain.h"
+ 
+ static const struct net_device_ops airoha_netdev_ops;
+ 
+@@ -154,6 +155,7 @@
+ static void airoha_set_gdm_port_fwd_cfg(struct airoha_eth *eth, u32 addr,
+ 					u32 val)
+ {
++	val = airoha_vxlan_domain_port(READ_ONCE(eth->vxlan_return_reserved), val);
+ 	airoha_fe_rmw(eth, addr, GDM_OCFQ_MASK,
+ 		      FIELD_PREP(GDM_OCFQ_MASK, val));
+ 	airoha_fe_rmw(eth, addr, GDM_MCFQ_MASK,
+@@ -2494,6 +2496,10 @@
+ 		return -EBUSY;
+ 	}
+ 
++	if (test_bit(AIROHA_DEV_F_PON, &dev->flags) &&
++	    READ_ONCE(dev->eth->vxlan_lab_pon_parked))
++		return -EBUSY;
++
+ 	/* Do not reopen an egress path while experiment frames may be queued. */
+ 	if (airoha_vxlan_reinject_quarantined(dev->eth->ppe))
+ 		return -EBUSY;
+@@ -2635,7 +2641,8 @@
+ 	u32 val, pse_port, chan;
+ 	int i, src_port;
+ 
+-	if (airoha_vxlan_reinject_quarantined(eth->ppe))
++	if (READ_ONCE(eth->vxlan_return_reserved) ||
++	    airoha_vxlan_reinject_quarantined(eth->ppe))
+ 		return -EBUSY;
+ 
+ 	src_port = eth->soc->ops.get_sport(port, dev->nbq);
+@@ -4139,6 +4146,12 @@
+ 
+ 	mutex_lock(&flow_offload_mutex);
+ 
++	if (READ_ONCE(eth->vxlan_return_reserved)) {
++		NL_SET_ERR_MSG_MOD(extack, "Second PPE reserved for VXLAN CPU return");
++		err = -EBUSY;
++		goto error_unlock;
++	}
++
+ 	wan_dev = airoha_get_wan_gdm_dev(eth);
+ 	if (wan_dev) {
+ 		if (test_bit(AIROHA_DEV_F_TX_QOS, &wan_dev->flags) ||
+@@ -4281,6 +4294,7 @@
+ 
+ #include "airoha_vxlan_reinject.h"
+ #include "airoha_vxlan_reinject_tx_impl.h"
++#include "airoha_vxlan_return_eth_impl.h"
+ 
+ int airoha_eth_pon_xmit_control(
+ 	struct net_device *pon_netdev, struct net_device *control_netdev,
+
+--- a/drivers/net/ethernet/airoha/airoha_ppe.c
++++ b/drivers/net/ethernet/airoha/airoha_ppe.c
+@@ -2050,6 +2050,9 @@
+ 	struct airoha_npu *npu;
+ 	int err, ppe_num_stats_entries;
+ 
++	if (READ_ONCE(eth->vxlan_return_reserved))
++		return -EBUSY;
++
+ 	if (airoha_ppe_use_cpu_init(eth)) {
+ 		airoha_ppe_an7581_hw_init(eth);
+ 		airoha_ppe_hw_init(ppe);

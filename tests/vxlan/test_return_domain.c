@@ -1,0 +1,16 @@
+#include <assert.h>
+#include <stdio.h>
+#include "airoha_vxlan_return_domain.h"
+int main(void)
+{
+ assert(airoha_vxlan_pon_parkable(false, false, 0, false));
+ assert(!airoha_vxlan_pon_parkable(true, false, 0, false));
+ assert(!airoha_vxlan_pon_parkable(false, true, 0, false));
+ assert(!airoha_vxlan_pon_parkable(false, false, 1, false));
+ assert(!airoha_vxlan_pon_parkable(false, false, 0, true));
+ assert(airoha_vxlan_domain_port(false, 8) == 8);
+ assert(airoha_vxlan_domain_port(true, 8) == 15);
+ assert(airoha_vxlan_domain_port(true, 4) == 4);
+ assert(airoha_vxlan_domain_port(true, 15) == 15);
+ puts("VXLAN parked PON admission and reserved physical forwarding: PASS");
+}
