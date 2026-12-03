@@ -4,6 +4,7 @@
 #include <linux/netfilter.h>
 #include <linux/netfilter_ipv4.h>
 #include <linux/netfilter_netdev.h>
+#include <net/netfilter/nf_flow_table.h>
 #include <net/netfilter/nf_conntrack.h>
 #include <net/netfilter/nf_conntrack_zones.h>
 #include "airoha_vxlan_return_live.h"
@@ -30,6 +31,8 @@ struct airoha_vxlan_return {
  struct list_head flows;
  struct delayed_work work;
  struct nf_hook_ops post, ingress;
+ struct flow_offload_tuple_rhash *(*lookup)(struct nf_flowtable *, struct flow_offload_tuple *);
+ void (*refresh)(struct nf_flowtable *, struct flow_offload *, bool);
  struct net_device *vdev;
  struct airoha_gdm_dev *owner;
  __be32 vni;

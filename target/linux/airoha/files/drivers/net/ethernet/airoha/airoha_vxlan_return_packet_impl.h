@@ -24,10 +24,13 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
 {
  struct airoha_vxlan *v = priv;
  struct airoha_return_flow *f;
- struct airoha_vxlan_return_lease current;
+ struct airoha_vxlan_return_lease live_lease;
  enum airoha_vxlan_return_packet_action action;
  struct airoha_foe_entry *hwe;
+ struct nf_flowtable *flowtable;
+ struct flow_offload *flow;
  struct sk_buff *copy;
+ unsigned int udp_len;
  bool bound, pending, valid;
  const u8 *p;
  u8 buf[28];
@@ -43,7 +46,15 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
      !airoha_vxlan_return_vdev_ok(skb->dev, READ_ONCE(v->ret.vni)))
   return NF_ACCEPT;
  p = skb_header_pointer(skb, 0, sizeof(buf), buf);
- if (!p)
+ if (!p || p[0] != 0x45 || ip_fast_csum(p, 5) || p[9] != IPPROTO_UDP)
+  return NF_ACCEPT;
+ udp_len = (unsigned int)p[24] << 8 | p[25];
+ if (udp_len < 8 || udp_len + 20 != ((unsigned int)p[2] << 8 | p[3]) ||
+     udp_len + 20 > skb->len)
+  return NF_ACCEPT;
+ if ((p[26] || p[27]) && csum_tcpudp_magic(get_unaligned((__be32 *)(p + 12)),
+       get_unaligned((__be32 *)(p + 16)), udp_len, IPPROTO_UDP,
+       skb_checksum(skb, 20, udp_len, 0)))
   return NF_ACCEPT;
  spin_lock_bh(&ppe_lock);
  list_for_each_entry(f, &v->ret.flows, node) {
@@ -51,12 +62,15 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
       !airoha_vxlan_return_packet_ok(p, sizeof(buf), skb->len,
         f->key.src_ip, f->key.dest_ip, f->key.src_port, f->key.dest_port))
    continue;
-  current = (struct airoha_vxlan_return_lease) {
+  live_lease = (struct airoha_vxlan_return_lease) {
    .ifindex = skb->dev->ifindex,
    .vni = ntohl(READ_ONCE(((struct vxlan_dev *)netdev_priv(skb->dev))->cfg.vni)),
    .epoch = v->epoch, .cookie = (unsigned long)f->ct,
   };
-  valid = airoha_vxlan_return_same_lease(&f->lease, &current) &&
+  flow = airoha_vxlan_return_flow_lookup(v, skb->dev, f->ct, &f->key,
+                                        skb->len, &flowtable);
+  valid = flow && flow->tuplehash[FLOW_OFFLOAD_DIR_REPLY].tuple.ifidx == f->odev->ifindex &&
+          airoha_vxlan_return_same_lease(&f->lease, &live_lease) &&
           airoha_vxlan_return_ct_ok(v, f->ct);
   if (!valid) {
    f->stale = true;
@@ -71,7 +85,7 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
    if (!bound && !airoha_vxlan_return_unbind(v, f))
     break;
   }
-  pending = f->pending && time_before(jiffies, f->probe_at + HZ / 10);
+  pending = f->pending; /* One outstanding learning copy; no duplicate delivery. */
   action = airoha_vxlan_return_action(valid, v->ret.observe, bound, pending);
   if (action == AIROHA_RETURN_PASS)
    break;
@@ -96,6 +110,7 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
    atomic64_inc(&v->ret.counters[RETURN_LEARN]);
    break; /* The original supplies the first software delivery. */
   }
+  v->ret.refresh(flowtable, flow, false);
   atomic64_inc(&v->ret.counters[RETURN_SENT]);
   spin_unlock_bh(&ppe_lock);
   consume_skb(skb);

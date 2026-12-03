@@ -72,6 +72,56 @@ static bool airoha_vxlan_return_vdev_ok(struct net_device *dev, __be32 vni)
         airoha_vxlan_fixed_port(cfg->port_min, cfg->port_max);
 }
 
+/* Typed NFT flowtable hooks own their priv pointer under the network RCU
+ * read section. Re-lookup the actual live flow on every injection; a cached
+ * IPS_OFFLOAD flag alone cannot distinguish removal/replacement of a table.
+ */
+static struct flow_offload *
+airoha_vxlan_return_flow_lookup(struct airoha_vxlan *v, struct net_device *idev,
+                               struct nf_conn *ct,
+                               const struct airoha_foe_ipv4_tuple *key,
+                               unsigned int len, struct nf_flowtable **table)
+{
+ struct flow_offload_tuple tuple = {
+  .src_v4.s_addr = htonl(key->src_ip), .dst_v4.s_addr = htonl(key->dest_ip),
+  .src_port = htons(key->src_port), .dst_port = htons(key->dest_port),
+  .iifidx = idev->ifindex, .l3proto = NFPROTO_IPV4, .l4proto = IPPROTO_UDP,
+ };
+ const struct nf_hook_entries *entries;
+ struct nf_hook_ops **ops;
+ struct flow_offload_tuple_rhash *found;
+ struct flow_offload *flow, *match = NULL;
+ unsigned int i;
+
+ RCU_LOCKDEP_WARN(!rcu_read_lock_held(), "VXLAN return flow lookup without RCU");
+ if (!v->ret.lookup)
+  return NULL;
+ entries = rcu_dereference(idev->nf_hooks_ingress);
+ if (!entries)
+  return NULL;
+ ops = nf_hook_entries_get_hook_ops(entries);
+ for (i = 0; i < entries->num_hook_entries; i++) {
+  if (ops[i]->hook_ops_type != NF_HOOK_OP_NFT_FT || !entries->hooks[i].priv)
+   continue;
+  found = v->ret.lookup(entries->hooks[i].priv, &tuple);
+  if (!found || found->tuple.dir != FLOW_OFFLOAD_DIR_REPLY ||
+      found->tuple.mtu < len || found->tuple.encap_num ||
+      found->tuple.bridge_path || found->tuple.dscp)
+   continue;
+  flow = container_of(found, struct flow_offload, tuplehash[FLOW_OFFLOAD_DIR_REPLY]);
+  if (flow->ct != ct || flow->type != NF_FLOW_OFFLOAD_ROUTE ||
+      !test_bit(NF_FLOW_SNAT, &flow->flags) || test_bit(NF_FLOW_DNAT, &flow->flags) ||
+      test_bit(NF_FLOW_TEARDOWN, &flow->flags) || test_bit(NF_FLOW_CLOSING, &flow->flags) ||
+      (__s32)(READ_ONCE(flow->timeout) - (u32)jiffies) <= 0)
+   continue;
+  if (match)
+   return NULL; /* Multiple flowtables must not compete for one lease. */
+  match = flow;
+  *table = entries->hooks[i].priv;
+ }
+ return match;
+}
+
 static bool airoha_vxlan_return_key_equal(const struct airoha_foe_ipv4_tuple *a,
                                         const struct airoha_foe_ipv4_tuple *b)
 {
@@ -121,6 +171,7 @@ static unsigned int airoha_vxlan_return_post(void *priv, struct sk_buff *skb,
  enum ip_conntrack_info info;
  struct net_device *idev;
  struct nf_conn *ct;
+ struct nf_flowtable *flowtable;
  const u8 *p;
  u8 buf[28];
  unsigned int count = 0, offset;
@@ -148,6 +199,8 @@ static unsigned int airoha_vxlan_return_post(void *priv, struct sk_buff *skb,
  key.dest_ip = ntohl(reply->dst.u3.ip);
  key.src_port = ntohs(reply->src.u.udp.port);
  key.dest_port = ntohs(reply->dst.u.udp.port);
+ if (!airoha_vxlan_return_flow_lookup(v, idev, ct, &key, skb->len - offset, &flowtable))
+  return NF_ACCEPT;
  candidate = kzalloc(sizeof(*candidate), GFP_ATOMIC);
  if (!candidate)
   return NF_ACCEPT;
@@ -214,9 +267,18 @@ static int airoha_vxlan_return_prepare_flow(struct airoha_vxlan *v,
  };
  struct neighbour *neigh;
  struct rtable *rt;
+ struct nf_flowtable *flowtable;
+ struct flow_offload *flow;
+ bool flow_live;
  int err = -EOPNOTSUPP;
 
  ASSERT_RTNL();
+ rcu_read_lock();
+ flow = airoha_vxlan_return_flow_lookup(v, f->idev, f->ct, &f->key, 28, &flowtable);
+ flow_live = flow && flow->tuplehash[FLOW_OFFLOAD_DIR_REPLY].tuple.ifidx == f->odev->ifindex;
+ rcu_read_unlock();
+ if (!flow_live)
+  return -EAGAIN;
  if (!airoha_vxlan_return_vdev_ok(f->idev, htonl(f->lease.vni)) ||
      !netif_running(f->odev) ||
      (v->ret.vdev && (v->ret.vdev != f->idev ||
@@ -363,6 +425,12 @@ static int airoha_vxlan_return_start(struct airoha_vxlan *v, bool observe)
  int err;
 
  lockdep_assert_held(&flow_offload_mutex);
+ if (!v->ret.lookup)
+  v->ret.lookup = (void *)__symbol_get("flow_offload_lookup");
+ if (!v->ret.refresh)
+  v->ret.refresh = (void *)__symbol_get("flow_offload_refresh");
+ if (!v->ret.lookup || !v->ret.refresh)
+  return -EOPNOTSUPP;
  if (!airoha_vxlan_return_domain_ok(v) || !v->probe.isolated)
   return -EOPNOTSUPP;
  if (!v->ret.post_registered) {
@@ -421,6 +489,10 @@ static void airoha_vxlan_return_fini(struct airoha_vxlan *v)
   list_del(&f->node);
   airoha_vxlan_return_free(f);
  }
+ if (v->ret.lookup)
+  __symbol_put("flow_offload_lookup");
+ if (v->ret.refresh)
+  __symbol_put("flow_offload_refresh");
 }
 
 static int airoha_vxlan_return_show(struct seq_file *m, void *unused)
