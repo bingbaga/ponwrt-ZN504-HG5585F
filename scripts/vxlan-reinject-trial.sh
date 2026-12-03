@@ -7,8 +7,13 @@ delay=$2
 owner=$3
 ppe=$4
 case "$out" in /root/vxlan-reinject-trials/*) ;; *) exit 2;; esac
-[ "$delay" -ge 3 ] && [ "$delay" -le 10 ]
+case "$delay" in 3|4|5|6|7|8|9|10) ;; *) exit 2;; esac
 [ "$ppe" = 0 ] || [ "$ppe" = 1 ]
+case "${VXLAN_REINJECT_PROFILE:-lan}" in
+ lan) verb=inject ;;
+ wan) verb=inject_wan ;;
+ *) exit 2 ;;
+esac
 [ "$(cat /tmp/sysinfo/board_name)" = fiberhome,hg5585f-ct ]
 probe=/sys/kernel/debug/ppe/vxlan_decap
 [ -w "$probe" ]
@@ -37,11 +42,15 @@ fi
 cat /proc/modules > "$out/modules.txt"
 cat "$probe" > "$out/before.txt"
 cat /sys/kernel/debug/ppe/vxlan_domains > "$out/domains-before.txt"
-printf 'inject %s %s\n' "$owner" "$ppe" > "$out/request.txt"
+printf '%s %s %s\n' "$verb" "$owner" "$ppe" > "$out/request.txt"
 dd if="$out/request.txt" of="$probe" bs=128 count=1 2> "$out/write.txt" || true
 cat "$probe" > "$out/after.txt"
 if grep -q 'quarantine 1' "$out/after.txt"; then
- echo latched > "$out/status"
+ if grep -q 'submitted 6 failed 0 errors 0 0 0 0 0 0' "$out/after.txt"; then
+  echo submitted > "$out/status"
+ else
+  echo latched-error > "$out/status"
+ fi
  # .44's separately timed physical fixtures enter while output is blocked.
  sleep 8
  cat "$probe" > "$out/capture.txt"

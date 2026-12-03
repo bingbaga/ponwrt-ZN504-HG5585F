@@ -27,7 +27,8 @@ static bool airoha_vxlan_rx_match(struct airoha_ppe *ppe,
 static bool airoha_vxlan_faulted(struct airoha_ppe *ppe);
 static bool airoha_vxlan_probe_isolated(struct airoha_ppe *ppe);
 static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
-				       int ifindex, unsigned int ppe_id);
+				       int ifindex, unsigned int ppe_id,
+				       unsigned int profile);
 static void airoha_vxlan_reinject_record(struct airoha_ppe *ppe,
 				        struct airoha_vxlan_decap_record *rec);
 static void airoha_vxlan_decap_init(struct airoha_vxlan *v);

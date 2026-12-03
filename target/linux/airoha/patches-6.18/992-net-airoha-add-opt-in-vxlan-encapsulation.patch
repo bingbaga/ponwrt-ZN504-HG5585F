@@ -276,7 +276,7 @@ Decapsulation is deliberately not advertised without VNI-key validation.
 
 --- a/drivers/net/ethernet/airoha/airoha_eth.h
 +++ b/drivers/net/ethernet/airoha/airoha_eth.h
-@@ -759,6 +759,12 @@
+@@ -759,6 +759,13 @@
  bool airoha_vxlan_decap_receive(struct airoha_ppe *ppe, struct sk_buff *skb,
  				const struct airoha_vxlan_decap_frame *frame);
  
@@ -284,7 +284,8 @@ Decapsulation is deliberately not advertised without VNI-key validation.
 +bool airoha_vxlan_reinject_tx_allowed(struct airoha_ppe *ppe);
 +int airoha_vxlan_reinject_xmit(struct airoha_ppe *ppe,
 +			     struct net_device *owner, unsigned int ppe_id,
-+			     unsigned int variant);
++			     unsigned int variant, unsigned int profile,
++			     u32 msgs[2]);
 +
  struct airoha_eth_soc_data {
  	u16 version;

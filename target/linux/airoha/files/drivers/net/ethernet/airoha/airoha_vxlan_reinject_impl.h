@@ -46,7 +46,8 @@ static void airoha_vxlan_reinject_record(struct airoha_ppe *ppe,
 }
 
 static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
-				       int ifindex, unsigned int ppe_id)
+				       int ifindex, unsigned int ppe_id,
+				       unsigned int profile)
 {
 	struct airoha_vxlan_decap_probe *p = &v->probe;
 	struct airoha_eth *eth = v->ppe->eth;
@@ -57,7 +58,7 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 	int err;
 
 	p->stage = 10;
-	if (ppe_id > 1 || ppe_id >= eth->soc->num_ppe || !rtnl_trylock())
+	if (profile > 1 || ppe_id > 1 || ppe_id >= eth->soc->num_ppe || !rtnl_trylock())
 		return -EINVAL;
 	netdev = __dev_get_by_index(&init_net, ifindex);
 	/* Resolve by the eth-owned array before interpreting netdev_priv. */
@@ -116,6 +117,7 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 	/* From here no online release is allowed, even if gate readback fails. */
 	p->reinject = true;
 	p->reinject_ppe = ppe_id;
+	p->reinject_profile = profile;
 	p->records = 0;
 	p->state.epoch = v->epoch;
 	p->state.mode = VXLAN_DECAP_CAPTURE;
@@ -138,9 +140,13 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 		goto out;
 	/* Finite synchronous TX. RTNL protects owner/QDMA; no sender survives. */
 	for (i = 0; i < 6; i++) {
-		err = airoha_vxlan_reinject_xmit(v->ppe, netdev, ppe_id, i / 2);
+		u32 msgs[2] = {};
+
+		err = airoha_vxlan_reinject_xmit(v->ppe, netdev, ppe_id, i / 2,
+						 profile, msgs);
 		spin_lock_bh(&ppe_lock);
 		p->tx_error[i] = err;
+		memcpy(p->tx_msgs[i], msgs, sizeof(msgs));
 		if (err)
 			p->tx_failed++;
 		else

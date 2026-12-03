@@ -112,6 +112,21 @@ static int airoha_vxlan_decap_show(struct seq_file *m, void *unused)
 	for (i = 0; i < 6; i++)
 		seq_printf(m, " %d", copy->tx_error[i]);
 	seq_putc(m, '\n');
+	seq_printf(m, "profile %u wed_blocked %u wed_active %u %u\n",
+		   copy->reinject_profile,
+		   READ_ONCE(ppe->eth->vxlan_reinject_wed_blocked),
+		   airoha_wed_is_active(ppe->eth, 0),
+		   airoha_wed_is_active(ppe->eth, 1));
+	for (i = 0; i < 6; i++)
+		seq_printf(m, "tx %u msgs %08x %08x error %d\n", i,
+			   copy->tx_msgs[i][0], copy->tx_msgs[i][1], copy->tx_error[i]);
+	if (copy->peek_valid) {
+		seq_printf(m, "peek hash %x error %d words", copy->peek_hash,
+			   copy->peek_error);
+		for (i = 0; i < 20; i++)
+			seq_printf(m, " %08x", copy->peek_words[i]);
+		seq_putc(m, '\n');
+	}
 	for (i = 0; i < 4; i++)
 		seq_printf(m, "gdm %u tx_gate_before %08x after %08x\n",
 			   i + 1, copy->tx_gate_before[i], copy->tx_gate_after[i]);
@@ -480,7 +495,30 @@ static ssize_t airoha_vxlan_decap_write(struct file *file, const char __user *bu
   spin_unlock_bh(&ppe_lock);
  } else if (sscanf(command, "inject %u %u %c", &ifindex, &port, &extra) == 2) {
   mutex_lock(&flow_offload_mutex);
-  err = airoha_vxlan_reinject_start(v, ifindex, port);
+  err = airoha_vxlan_reinject_start(v, ifindex, port, 0);
+ } else if (sscanf(command, "inject_wan %u %u %c", &ifindex, &port, &extra) == 2) {
+  mutex_lock(&flow_offload_mutex);
+  err = airoha_vxlan_reinject_start(v, ifindex, port, 1);
+ } else if (sysfs_streq(command, "fence_wed")) {
+  mutex_lock(&flow_offload_mutex);
+  err = airoha_wed_block_attach(ppe->eth) ? 0 : -EBUSY;
+ } else if (sscanf(command, "peek %x %c", &src, &extra) == 1) {
+  struct airoha_foe_entry *hwe;
+
+  mutex_lock(&flow_offload_mutex);
+  spin_lock_bh(&ppe_lock);
+  err = -ERANGE;
+  memset(v->probe.peek_words, 0, sizeof(v->probe.peek_words));
+  if (ppe->hw_initialized && src < airoha_ppe_get_total_num_entries(ppe)) {
+   hwe = airoha_ppe_foe_get_entry_locked(ppe, src);
+   err = hwe ? 0 : -EIO;
+   if (hwe)
+    memcpy(v->probe.peek_words, hwe, sizeof(v->probe.peek_words));
+  }
+  v->probe.peek_hash = src;
+  v->probe.peek_error = err;
+  v->probe.peek_valid = true;
+  spin_unlock_bh(&ppe_lock);
  } else {
   if (sscanf(command, "arm %u %x %x %u %u %c", &ifindex, &src, &dst, &vni, &port, &extra) != 5)
    return -EINVAL;

@@ -34,14 +34,15 @@ struct airoha_vxlan_reinject_frame {
 };
 
 static inline int
-airoha_vxlan_reinject_build(struct airoha_vxlan_reinject_frame *f,
-			   const u8 mac[6], unsigned int variant)
+airoha_vxlan_reinject_build_profile(struct airoha_vxlan_reinject_frame *f,
+				   const u8 mac[6], unsigned int variant,
+				   unsigned int profile)
 {
 	static const u8 source[6] = { 0x02, 0x72, 0x69, 0x6e, 0x6a, 0x01 };
 	u32 sum = 0, i, off = variant ? 18 : 14;
 	u8 *ip;
 
-	if (variant > 2)
+	if (variant > 2 || profile > 1)
 		return -EINVAL;
 	memset(f, 0, sizeof(*f));
 	f->len = sizeof(f->bytes);
@@ -69,6 +70,14 @@ airoha_vxlan_reinject_build(struct airoha_vxlan_reinject_frame *f,
 	ip[21] = 0x33;
 	ip[23] = 0x34;
 	ip[25] = f->len - off - 20;
+	if (profile) {
+		static const u8 tuple[] = {
+			192, 168, 199, 1, 192, 168, 199, 100,
+			0xd7, 0xc5, 0x12, 0xb5,
+		};
+
+		memcpy(ip + 12, tuple, sizeof(tuple));
+	}
 	memcpy(ip + 28, "PONRINJ", 7);
 	ip[35] = variant;
 	for (i = 0; i < 20; i += 2)
@@ -78,5 +87,11 @@ airoha_vxlan_reinject_build(struct airoha_vxlan_reinject_frame *f,
 	ip[10] = (~sum >> 8) & 0xff;
 	ip[11] = ~sum & 0xff;
 	return 0;
+}
+static inline int
+airoha_vxlan_reinject_build(struct airoha_vxlan_reinject_frame *f,
+			   const u8 mac[6], unsigned int variant)
+{
+	return airoha_vxlan_reinject_build_profile(f, mac, variant, 0);
 }
 #endif

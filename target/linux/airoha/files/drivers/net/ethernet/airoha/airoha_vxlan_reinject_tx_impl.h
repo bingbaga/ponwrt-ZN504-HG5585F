@@ -2,7 +2,8 @@
 /* Private, fixed-packet entry; ordinary ndo/PON traffic cannot select it. */
 int airoha_vxlan_reinject_xmit(struct airoha_ppe *ppe,
 			     struct net_device *owner, unsigned int ppe_id,
-			     unsigned int variant)
+			     unsigned int variant, unsigned int profile,
+			     u32 msgs[2])
 {
 	struct airoha_vxlan_reinject_frame frame;
 	struct airoha_vxlan_lab_tx lab = { .result = -EINPROGRESS };
@@ -23,7 +24,8 @@ int airoha_vxlan_reinject_xmit(struct airoha_ppe *ppe,
 	for (i = 1; i <= 4; i++)
 		if (airoha_fe_rr(dev->eth, REG_GDM_TXCHN_EN(i)))
 			return -EPERM;
-	err = airoha_vxlan_reinject_build(&frame, owner->dev_addr, variant);
+	err = airoha_vxlan_reinject_build_profile(&frame, owner->dev_addr, variant,
+						 profile);
 	if (err)
 		return err;
 	skb = alloc_skb(frame.len + NET_SKB_PAD, GFP_KERNEL);
@@ -39,6 +41,8 @@ int airoha_vxlan_reinject_xmit(struct airoha_ppe *ppe,
 	lab.msg1 = FIELD_PREP(QDMA_ETH_TXMSG_FPORT_MASK,
 			      ppe_id ? FE_PSE_PORT_PPE2 : FE_PSE_PORT_PPE1) |
 		   FIELD_PREP(QDMA_ETH_TXMSG_METER_MASK, 0x7f) | 0x7ff;
+	msgs[0] = lab.msg0;
+	msgs[1] = lab.msg1;
 	if (airoha_dev_xmit_common(skb, owner, dev, NULL, &lab) == NETDEV_TX_BUSY)
 		dev_kfree_skb_any(skb);
 	return lab.result;

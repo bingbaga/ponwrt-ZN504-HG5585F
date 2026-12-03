@@ -35,5 +35,19 @@ int main(void)
   else assert(f.bytes[12]==8 && !f.bytes[13]);
  }
  assert(airoha_vxlan_reinject_build(&f,mac,3)==-EINVAL);
+ for (unsigned int variant = 0; variant < 3; variant++) {
+  unsigned int off = variant ? 18 : 14;
+  unsigned int sum = 0;
+  assert(!airoha_vxlan_reinject_build_profile(&f, mac, variant, 1));
+  const unsigned char tuple[] = {192,168,199,1,192,168,199,100,0xd7,0xc5,0x12,0xb5};
+  assert(!memcmp(f.bytes + off + 12, tuple, sizeof(tuple)));
+  for (unsigned int i = 0; i < 20; i += 2)
+   sum += ((unsigned int)f.bytes[off+i] << 8) | f.bytes[off+i+1];
+  while (sum >> 16) sum = (sum & 0xffff) + (sum >> 16);
+  assert(sum == 0xffff);
+  assert(f.len == 64 && f.bytes[63] == 0);
+ }
+ assert(airoha_vxlan_reinject_build_profile(&f, mac, 0, 2) == -EINVAL);
+ assert(airoha_vxlan_reinject_build_profile(&f, mac, 3, 1) == -EINVAL);
  puts("VXLAN reinjection fixed frames/checksum and fail-closed admission: PASS");
 }

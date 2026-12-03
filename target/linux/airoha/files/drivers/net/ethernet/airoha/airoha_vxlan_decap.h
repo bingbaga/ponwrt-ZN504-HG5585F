@@ -31,7 +31,10 @@ struct airoha_vxlan_decap_probe {
 	int last_error;
 	bool isolated, programmed, reinject;
 	u32 tx_gate_before[4], tx_gate_after[4];
-	u32 reinject_ppe, tx_submitted, tx_failed;
+	u32 reinject_ppe, tx_submitted, tx_failed, reinject_profile;
+	u32 tx_msgs[6][2], peek_words[20], peek_hash;
+	int peek_error;
+	bool peek_valid;
 	int tx_error[6];
 };
 #endif
