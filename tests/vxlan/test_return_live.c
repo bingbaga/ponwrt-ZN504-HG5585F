@@ -30,5 +30,10 @@ int main(void)
  p[8]=1;assert(!airoha_vxlan_return_packet_ok(p,28,28,0x0a0a0001,0x0a000002,40002,40001));p[8]=64;
  p[7]=1;assert(!airoha_vxlan_return_packet_ok(p,28,28,0x0a0a0001,0x0a000002,40002,40001));p[7]=0;
  assert(!airoha_vxlan_return_packet_ok(p,28,1600,0x0a0a0001,0x0a000002,40002,40001));
+ assert(airoha_vxlan_return_action(false,false,true,false)==AIROHA_RETURN_PASS);
+ assert(airoha_vxlan_return_action(true,true,true,false)==AIROHA_RETURN_PASS);
+ assert(airoha_vxlan_return_action(true,false,false,false)==AIROHA_RETURN_LEARN);
+ assert(airoha_vxlan_return_action(true,false,false,true)==AIROHA_RETURN_PASS);
+ assert(airoha_vxlan_return_action(true,false,true,false)==AIROHA_RETURN_SEND);
  puts("VXLAN live return flow/conntrack/VNI lease and packet fallback: PASS");
 }

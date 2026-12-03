@@ -32,6 +32,10 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 static void airoha_vxlan_reinject_record(struct airoha_ppe *ppe,
 				        struct airoha_vxlan_decap_record *rec);
 static int airoha_vxlan_return_probe_start(struct airoha_vxlan *v, int ifindex, bool lan);
+static bool airoha_vxlan_return_dma(struct airoha_ppe *ppe, u32 msg1,
+                                  const void *data, unsigned int len);
+static bool airoha_vxlan_return_command_allowed(struct airoha_ppe *ppe, void *data);
+static bool airoha_vxlan_return_allow_learning(struct airoha_ppe *ppe, u32 hash);
 static void airoha_vxlan_return_init(struct airoha_vxlan *v);
 static void airoha_vxlan_return_fini(struct airoha_vxlan *v);
 static void airoha_vxlan_return_flush_locked(struct airoha_vxlan *v);

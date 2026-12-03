@@ -670,3 +670,58 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  	bool vxlan_lab_pon_parked;
  	bool vxlan_return_reserved;
  	unsigned int vxlan_external_users;
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.h
++++ b/drivers/net/ethernet/airoha/airoha_eth.h
+@@ -911,5 +911,8 @@
+ 
+ int airoha_vxlan_park_pon(struct airoha_eth *eth);
+ int airoha_vxlan_reserve_ports(struct airoha_eth *eth);
++bool airoha_vxlan_return_tx_allowed(struct airoha_ppe *ppe);
++int airoha_vxlan_return_xmit(struct airoha_ppe *ppe, struct net_device *owner,
++                            struct sk_buff *skb);
+ 
+ #endif /* AIROHA_ETH_H */
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.c
++++ b/drivers/net/ethernet/airoha/airoha_eth.c
+@@ -4295,6 +4295,7 @@
+ #include "airoha_vxlan_reinject.h"
+ #include "airoha_vxlan_reinject_tx_impl.h"
+ #include "airoha_vxlan_return_eth_impl.h"
++#include "airoha_vxlan_return_tx_impl.h"
+ 
+ int airoha_eth_pon_xmit_control(
+ 	struct net_device *pon_netdev, struct net_device *control_netdev,
+
+--- a/drivers/net/ethernet/airoha/airoha_ppe.c
++++ b/drivers/net/ethernet/airoha/airoha_ppe.c
+@@ -1211,7 +1211,8 @@
+ 	u32 index, state;
+ 
+ 	spin_lock_bh(&ppe_lock);
+-	if (airoha_vxlan_probe_isolated(ppe))
++	if (airoha_vxlan_probe_isolated(ppe) &&
++	    !airoha_vxlan_return_allow_learning(ppe, hash))
+ 		goto unlock;
+ 
+ 	hwe = airoha_ppe_foe_get_entry_locked(ppe, hash);
+@@ -1256,6 +1257,8 @@
+ 		goto unlock;
+ 
+ l2_lookup:
++	if (READ_ONCE(ppe->eth->vxlan_return_reserved))
++		goto unlock;
+ 	airoha_ppe_foe_set_bridge_addrs(&br, eth_hdr(skb));
+ 	e = rhashtable_lookup_fast(&ppe->l2_flows, &br,
+ 				   airoha_l2_flow_table_params);
+@@ -2115,7 +2118,8 @@
+ 
+ 	if (airoha_vxlan_faulted(eth->ppe))
+ 		err = -EIO;
+-	else if (airoha_vxlan_probe_isolated(eth->ppe))
++	else if (airoha_vxlan_probe_isolated(eth->ppe) &&
++		 !airoha_vxlan_return_command_allowed(eth->ppe, type_data))
+ 		err = -EBUSY;
+ 	else if (!eth->ppe->hw_initialized)
+ 		err = airoha_ppe_offload_setup(eth);

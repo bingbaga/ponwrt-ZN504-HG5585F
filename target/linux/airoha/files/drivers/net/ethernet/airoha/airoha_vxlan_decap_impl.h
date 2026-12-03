@@ -13,6 +13,8 @@ bool airoha_vxlan_decap_dma(struct airoha_ppe *ppe, u32 msg0, u32 msg1,
 	struct airoha_vxlan *v = ppe->vxlan;
 	struct airoha_vxlan_decap_record rec = {};
 
+	if (airoha_vxlan_return_dma(ppe, msg1, data, len))
+		return true;
 	if (!v || !READ_ONCE(v->probe.state.quarantine))
 		return false;
 	rec.msg[0] = msg0;
@@ -494,6 +496,8 @@ static ssize_t airoha_vxlan_decap_write(struct file *file, const char __user *bu
  if (sysfs_streq(command, "stop")) {
   cancel_delayed_work_sync(&v->probe.watchdog);
   mutex_lock(&flow_offload_mutex);
+  if (v->ret.enabled)
+   airoha_vxlan_return_stop(v);
   spin_lock_bh(&ppe_lock);
   err = airoha_vxlan_decap_stop_locked(v);
   spin_unlock_bh(&ppe_lock);

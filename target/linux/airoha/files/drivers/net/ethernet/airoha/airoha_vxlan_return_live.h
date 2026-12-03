@@ -31,4 +31,16 @@ static inline bool airoha_vxlan_return_packet_ok(const u8 *p, u32 available,
  return len <= 1500 && available >= 28 && p[8] > 1 &&
         airoha_vxlan_ipv4_match(p, available, len, src, dst, sport, dport, 17);
 }
+enum airoha_vxlan_return_packet_action {
+ AIROHA_RETURN_PASS, AIROHA_RETURN_LEARN, AIROHA_RETURN_SEND,
+};
+static inline enum airoha_vxlan_return_packet_action
+airoha_vxlan_return_action(bool valid, bool observe, bool bound, bool pending)
+{
+ if (!valid || observe)
+  return AIROHA_RETURN_PASS;
+ if (bound)
+  return AIROHA_RETURN_SEND;
+ return pending ? AIROHA_RETURN_PASS : AIROHA_RETURN_LEARN;
+}
 #endif
