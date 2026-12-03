@@ -37,3 +37,13 @@
 - [ ] Preserve-config flash, verify health, collect before/after LAN seed snapshots, restore runtime and document unknowns.
 
 Diagnostic-only source addition does not require a synthetic mock-register unit test; Kbuild and real snapshot output are the applicable checks. Any future admission or forwarding logic requires its own failing behavioral fixture first.
+
+## Build iteration adjustment
+
+`ccs/check-vxlan.sh` previously invoked Kbuild with a hand-built compiler/flag
+list. The complete build uses OpenWrt KERNEL_MAKE flags, including KCFLAGS,
+HOSTCFLAGS and SOURCE_DATE_EPOCH-derived build timestamp. Reuse KERNEL_MAKE
+for the same driver-directory target so narrow checks do not invalidate
+unrelated command files. Validate on CCS that this check and a subsequent
+complete build preserve unrelated Kbuild commands; do not infer success
+merely from cache hit rates.

@@ -50,15 +50,15 @@ set -euo pipefail
 export STAGING_DIR=/workspace/src/staging_dir/target-aarch64_cortex-a53_musl
 export CCACHE_DIR=/data/tmp/ponwrt-zn504-hg5585f/ccache
 export TMPDIR=/data/tmp/ponwrt-zn504-hg5585f/tmp
-cross=/workspace/src/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.4.0_musl/bin/aarch64-openwrt-linux-musl-
-"${cross}gcc" --version | head -1
+# Use OpenWrt's own flags: a direct kernel make with different KCFLAGS or
+# compiler spelling invalidates .cmd files on the next complete image build.
+export SOURCE_DATE_EPOCH=$(cat /workspace/src/version.date)
+export PATH=/workspace/src/staging_dir/host/bin:/workspace/src/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.4.0_musl/bin:$PATH
 printf "CPUs: %s\n" "$(nproc)"
 cat /sys/fs/cgroup/cpu.max
-make -C /workspace/src/build_dir/target-aarch64_cortex-a53_musl/linux-airoha_an7581/linux-6.18.60 \
- ARCH=arm64 CROSS_COMPILE="$cross" \
- PAHOLE=/workspace/src/staging_dir/host/bin/pahole KERNELRELEASE=6.18.60 \
- CC="/workspace/src/staging_dir/host/bin/ccache ${cross}gcc" \
- -j"$(nproc)" drivers/net/ethernet/airoha/
+make -C target/linux/airoha TOPDIR=/workspace/src TARGET_BUILD=1 -j"$(nproc)" \
+ --eval '\''vxlan-driver-check:;$(KERNEL_MAKE) drivers/net/ethernet/airoha/'\'' \
+ vxlan-driver-check
 ' 2>&1 | tee "$run/build.log"
 status=${PIPESTATUS[0]}
 set -e
