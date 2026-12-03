@@ -115,3 +115,10 @@
   It is read-only configuration evidence, not an atomic hardware snapshot
   or permission to arm a probe. All-DMA quarantine blocks CPU RX only; it
   does not contain a PPE path that can output directly to physical ports.
+- Section 11 records the bounded CPU/PPE reinjection result. CPU injection to
+  PPE1 selected its second table while GDM1/LAN traffic selected PPE0, but
+  GDM3/GDM4 physical ports are explicitly forwarded to PPE1 and the HG5585F
+  CT WAN is GDM4. Do not treat PPE1, VID e2/e3, QDMA channel, or RX descriptor
+  source bits as a CPU-exclusive authorization domain. Do not add a
+  CPU-output BIND path unless a new matcher or physical-ingress negative test
+  establishes a trusted domain.

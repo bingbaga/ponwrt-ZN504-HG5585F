@@ -27,16 +27,16 @@
 
 ## Task 1: Fixed fixture, admission and private QDMA submission
 
-- [ ] Add failing host fixtures for exact wire/checksum/VID and admission negative cases.
-- [ ] Implement pure builder and guard; run sanitizer suite.
-- [ ] Add private TX common parameter and wrapper without changing ordinary callers.
-- [ ] Add reboot-latched lab command, GDM gate readback and matching raw UNB snapshot.
-- [ ] Review, narrow CCS compile and complete CT probe image.
+- [x] Add failing host fixtures for exact wire/checksum/VID and admission negative cases.
+- [x] Implement pure builder and guard; run sanitizer suite.
+- [x] Add private TX common parameter and wrapper without changing ordinary callers.
+- [x] Add reboot-latched lab command, GDM gate readback and matching raw UNB snapshot.
+- [x] Review, narrow CCS compile and complete CT probe image.
 
 ## Task 2: Silicon measurement and recovery
 
-- [ ] Backup/settings-preserving flash, verify build/board/rootfs/ABI.
-- [ ] Seed real LAN flow, quiesce bindings, run DUT-local finite trial with forced-reboot watchdog.
-- [ ] Capture returned frames and full learning keys; distinguish refused/error/no-return/success.
-- [ ] Restore probe-off image and verify30config hashes, LuCI, GPY211C and LAN-to-WAN.
-- [ ] Record limits and decide whether CPU-output BIND negative tests are ready.
+- [x] Backup/settings-preserving flash, verify build/board/rootfs/ABI.
+- [x] Seed real LAN flow, quiesce bindings, run DUT-local finite trial with forced-reboot watchdog.
+- [x] Capture returned frames and full learning keys; distinguish refused/error/no-return/success.
+- [x] Restore probe-off image and verify30config hashes, LuCI, GPY211C and LAN-to-WAN.
+- [x] Record limits and decide whether CPU-output BIND negative tests are ready.

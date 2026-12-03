@@ -415,3 +415,74 @@ templates0、blocked0、fatal0，快照quarantine0。
 下一阶段仍以两项未解事实为准入条件：硬件逐包VNI/key匹配，或物理
 流量无法伪造的CPU回注域。当前证据不足以接入生产解封装；新增诊断
 为后续CPU出口/学习键对比提供现状依据，不改变该结论。
+
+
+## 11. CPU/PPE回注域实测（12月03日）
+
+### 11.1 有界试验和隔离条件
+
+诊断固件只接受root和`CAP_NET_ADMIN`通过debugfs发起一次固定试验。
+每次向指定PPE同步提交6个64字节IPv4/UDP帧，分别为无VLAN、VID226、
+VID227各2个。内层五元组固定为
+`198.18.238.2:41011 → 198.18.238.1:41012`。提交前确认PPE已初始化、
+BIND表为空、NPU和两个WED都未连接，并关闭本机WAN和Wi-Fi。四组
+GDM TX channel寄存器清零并读回，全部DMA RX随即进入只能由重启解除的
+quarantine。独立45秒强制重启看门狗覆盖脚本异常。
+
+.44在隔离窗口从LAN物理口发送相同头部的6个对照帧，只把payload最后
+一字节改为`0x50`，从而不改变硬件学习键。外部tcpdump只观察到这6个
+物理发送帧，没有观察到payload末字节为0的CPU试验帧逃逸到LAN。
+两轮均提交6/6、失败0，GDM1–4 TX gate均从`ffffffff`变为`00000000`，
+内核日志没有Oops、BUG、WARNING或panic。所有RX仍被丢弃，未形成
+生产转发或BIND规则。
+
+### 11.2 PPE0结果
+
+向PPE0回注的6个CPU帧和LAN物理入口的6个对照帧全部返回FOE hash
+`0x1b3c`。三种VLAN形态的20字学习快照中，除第一个随时间和报文进度
+变化的控制字外，其余19字完全相同。IP、端口和payload构成同一个
+IPv4 HNAPT学习键，VID226/227没有建立独立表域，也没有出现CPU来源
+字段。
+
+CPU返回descriptor的msg0为`00000038`，msg1高位为`200d/200e`；LAN
+物理返回msg0为`00010000/00410000`，msg1高位为`2a8d/2a8e`。这些
+descriptor差异可以在CPU收到报文后区分来源，但没有进入已读出的FOE
+学习键，不能授权后续硬件逐包转发。
+
+### 11.3 PPE1结果和可信域判定
+
+向PPE1回注的6个CPU帧进入hash`0x3b3c`，同一窗口的LAN物理帧仍进入
+PPE0的`0x1b3c`。这证明本次CPU回注可以选择第二张表，且GDM1/LAN
+对照流量没有随之进入第二张表。
+
+第二张表仍不是CPU独占域。当前内核的GDM转发配置明确要求GDM3和GDM4
+使用PPE1，本机WAN `lan1`正是GDM4；初始化后的寄存器读数也显示
+GDM3/GDM4 forwarding为`17f14444`。试验为了安全在回注前关闭GDM4，
+所以没有在同一quarantine窗口开放WAN做物理输入。源码路径已经给出
+物理入口到PPE1的直接通路，不能把“LAN物理帧只进PPE0”外推成
+“物理流量无法进入PPE1”。
+
+因此，PPE1表区、VID e2/e3、QDMA channel或descriptor来源位都不能
+作为CPU验证后的可信授权。硬件逐包VNI匹配仍未找到，CPU/PPE回注域的
+替代条件也未通过。没有继续实现CPU-output BIND规则，IPv4 VXLAN自动
+解封装保持软件路径。
+
+### 11.4 恢复和产物
+
+最终关闭探针的镜像来自版本`0c033770e6`，SHA-256为
+`7885eb65edb3d2f94fda01aafa7f6361ba897afc3925c61b02c0bcd3fce38e71`。
+板型、镜像哈希和`sysupgrade -T`通过后，以默认保留配置方式刷入。
+刷前备份SHA-256为
+`c80a166bfaa946954a7f8d3a302fe2ada759c5e9c75d6e802854608fd1a9cc0b`。
+
+重启后运行`r43431-0c033770e6`，启动参数只保留
+`airoha_eth.vxlan_encap=1`，可写`vxlan_decap`入口不存在。刷前和刷后
+30项配置哈希完全一致。`lan1`绑定MaxLinear GPY211C、1Gbps全双工且
+carrier正常，默认路由为`192.168.199.1`。DUT到网关及1.1.1.1各2/2，
+.44确认源`192.168.99.179`、首跳`192.168.99.1`后到1.1.1.1为3/3。
+Web根路径200，LuCI空密码root表单登录302，登录后状态页200。
+
+原始PPE0/PPE1记录、pcap、日志和哈希位于本地
+`output/vxlan-reinject-trials/`。最终镜像和设备验收分别位于
+`output/vxlan-reinject-final-image/`与
+`output/vxlan-reinject-final-device/`，配置备份不提交Git。
