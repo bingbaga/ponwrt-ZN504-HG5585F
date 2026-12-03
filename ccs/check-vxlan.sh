@@ -53,11 +53,12 @@ export TMPDIR=/data/tmp/ponwrt-zn504-hg5585f/tmp
 # Use OpenWrt kernel flags: a direct kernel make with different KCFLAGS or
 # compiler spelling invalidates .cmd files on the next complete image build.
 export SOURCE_DATE_EPOCH=$(cat /workspace/src/version.date)
+export VXLAN_CHECK_JOBS=$(nproc)
 export PATH=/workspace/src/staging_dir/host/bin:/workspace/src/staging_dir/toolchain-aarch64_cortex-a53_gcc-14.4.0_musl/bin:$PATH
 printf "CPUs: %s\n" "$(nproc)"
 cat /sys/fs/cgroup/cpu.max
 make -C target/linux/airoha TOPDIR=/workspace/src TARGET_BUILD=1 -j"$(nproc)" \
- --eval '\''vxlan-driver-check:;$(KERNEL_MAKE) drivers/net/ethernet/airoha/'\'' \
+ --eval '\''vxlan-driver-check:;export MAKEFLAGS=; $(KERNEL_MAKE) -j$(VXLAN_CHECK_JOBS) drivers/net/ethernet/airoha/'\'' \
  vxlan-driver-check
 ' 2>&1 | tee "$run/build.log"
 status=${PIPESTATUS[0]}
