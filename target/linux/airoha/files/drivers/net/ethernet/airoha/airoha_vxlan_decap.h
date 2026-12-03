@@ -13,6 +13,8 @@ struct airoha_vxlan_decap_record {
 	u16 captured;
 	bool consistent;
 	u8 bytes[VXLAN_DECAP_BYTES];
+	u32 learned[20];
+	int learned_error;
 };
 
 struct airoha_vxlan_decap_probe {
@@ -27,6 +29,9 @@ struct airoha_vxlan_decap_probe {
 	u32 hash, budget, dropped;
 	u32 stage, software_flows, busy_hash;
 	int last_error;
-	bool isolated, programmed;
+	bool isolated, programmed, reinject;
+	u32 tx_gate_before[4], tx_gate_after[4];
+	u32 reinject_ppe, tx_submitted, tx_failed;
+	int tx_error[6];
 };
 #endif

@@ -6,6 +6,8 @@
 #include "airoha_vxlan_rx.h"
 #include "airoha_vxlan_neigh.h"
 
+struct airoha_vxlan_decap_record;
+
 struct airoha_vxlan_ticket {
 	struct net_device *dev;
 	struct airoha_vxlan_neigh_key neigh;
@@ -24,6 +26,10 @@ static bool airoha_vxlan_rx_match(struct airoha_ppe *ppe,
 				 struct sk_buff *skb, bool rx_wlan);
 static bool airoha_vxlan_faulted(struct airoha_ppe *ppe);
 static bool airoha_vxlan_probe_isolated(struct airoha_ppe *ppe);
+static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
+				       int ifindex, unsigned int ppe_id);
+static void airoha_vxlan_reinject_record(struct airoha_ppe *ppe,
+				        struct airoha_vxlan_decap_record *rec);
 static void airoha_vxlan_decap_init(struct airoha_vxlan *v);
 static void airoha_vxlan_decap_fini(struct airoha_vxlan *v);
 static bool airoha_vxlan_live(struct airoha_ppe *ppe,

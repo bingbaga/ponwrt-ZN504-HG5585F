@@ -25,8 +25,11 @@ bool airoha_vxlan_decap_dma(struct airoha_ppe *ppe, u32 msg0, u32 msg1,
 	rec.seq = ++v->probe.packets;
 	rec.epoch = v->epoch;
 	/* Keep the earliest fragments, including unrecognized action7 output. */
-	if (v->probe.records < VXLAN_DECAP_RECORDS)
+	if (v->probe.reinject) {
+		airoha_vxlan_reinject_record(ppe, &rec);
+	} else if (v->probe.records < VXLAN_DECAP_RECORDS) {
 		v->probe.ring[v->probe.records++] = rec;
+	}
 	v->probe.dropped++;
 	if (v->probe.programmed && v->probe.budget && !--v->probe.budget)
 		mod_delayed_work(system_wq, &v->probe.watchdog, 0);
@@ -103,6 +106,15 @@ static int airoha_vxlan_decap_show(struct seq_file *m, void *unused)
 	seq_printf(m, "stage %u software_flows %u busy_hash %x initialized %u epoch %u\n",
 		   copy->stage, copy->software_flows, copy->busy_hash,
 		   READ_ONCE(ppe->hw_initialized), READ_ONCE(v->epoch));
+	seq_printf(m, "reinject %u ppe %u submitted %u failed %u errors",
+		   copy->reinject, copy->reinject_ppe, copy->tx_submitted,
+		   copy->tx_failed);
+	for (i = 0; i < 6; i++)
+		seq_printf(m, " %d", copy->tx_error[i]);
+	seq_putc(m, '\n');
+	for (i = 0; i < 4; i++)
+		seq_printf(m, "gdm %u tx_gate_before %08x after %08x\n",
+			   i + 1, copy->tx_gate_before[i], copy->tx_gate_after[i]);
 	seq_puts(m, "template");
 	for (i = 0; i < 17; i++)
 		seq_printf(m, " %08x", copy->words[i]);
@@ -125,6 +137,13 @@ static int airoha_vxlan_decap_show(struct seq_file *m, void *unused)
 		for (j = 0; j < r->captured; j++)
 			seq_printf(m, "%02x", r->bytes[j]);
 		seq_putc(m, '\n');
+		if (copy->reinject) {
+			seq_printf(m, "learned hash %x error %d words",
+				   r->msg[1] & 0xffff, r->learned_error);
+			for (j = 0; j < 20; j++)
+				seq_printf(m, " %08x", r->learned[j]);
+			seq_putc(m, '\n');
+		}
 	}
 	kfree(copy);
 	return 0;
@@ -459,6 +478,9 @@ static ssize_t airoha_vxlan_decap_write(struct file *file, const char __user *bu
   spin_lock_bh(&ppe_lock);
   err = airoha_vxlan_decap_stop_locked(v);
   spin_unlock_bh(&ppe_lock);
+ } else if (sscanf(command, "inject %u %u %c", &ifindex, &port, &extra) == 2) {
+  mutex_lock(&flow_offload_mutex);
+  err = airoha_vxlan_reinject_start(v, ifindex, port);
  } else {
   if (sscanf(command, "arm %u %x %x %u %u %c", &ifindex, &src, &dst, &vni, &port, &extra) != 5)
    return -EINVAL;

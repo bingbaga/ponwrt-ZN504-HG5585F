@@ -832,6 +832,7 @@ DEFINE_SHOW_ATTRIBUTE(airoha_vxlan_debug);
 
 #include "airoha_vxlan_decap_impl.h"
 #include "airoha_vxlan_domain_impl.h"
+#include "airoha_vxlan_reinject_impl.h"
 
 static int airoha_vxlan_tables_show(struct seq_file *m, void *unused)
 {

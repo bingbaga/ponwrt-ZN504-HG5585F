@@ -273,3 +273,122 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  		dev = airoha_qdma_get_gdm_dev(eth, desc);
  		if (IS_ERR(dev))
  			goto free_frag;
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.h
++++ b/drivers/net/ethernet/airoha/airoha_eth.h
+@@ -759,6 +759,11 @@
+ bool airoha_vxlan_decap_receive(struct airoha_ppe *ppe, struct sk_buff *skb,
+ 				const struct airoha_vxlan_decap_frame *frame);
+ 
++bool airoha_vxlan_reinject_tx_allowed(struct airoha_ppe *ppe);
++int airoha_vxlan_reinject_xmit(struct airoha_ppe *ppe,
++			     struct net_device *owner, unsigned int ppe_id,
++			     unsigned int variant);
++
+ struct airoha_eth_soc_data {
+ 	u16 version;
+ 	const char * const *xsi_rsts_names;
+--- a/drivers/net/ethernet/airoha/airoha_eth.c
++++ b/drivers/net/ethernet/airoha/airoha_eth.c
+@@ -3010,7 +3010,14 @@
++/* Only the private fixed-fixture wrapper supplies this argument. */
++struct airoha_vxlan_lab_tx {
++	u32 msg0, msg1;
++	int result;
++};
++
+ static netdev_tx_t airoha_dev_xmit_common(
+ 	struct sk_buff *skb, struct net_device *owner_netdev,
+ 	struct airoha_gdm_dev *dev,
+-	const struct airoha_pon_ctrl_tx_info *ctrl)
++	const struct airoha_pon_ctrl_tx_info *ctrl,
++	struct airoha_vxlan_lab_tx *lab)
+ {
+ 	bool pon = test_bit(AIROHA_DEV_F_PON, &dev->flags);
+ 	u32 nr_frags, pon_tag, tag, msg0, msg1, len;
+@@ -3112,6 +3119,11 @@
+ 	if (ctrl)
+ 		msg1 |= QDMA_ETH_TXMSG_NO_DROP;
+ 
++	if (lab) {
++		msg0 = lab->msg0;
++		msg1 = lab->msg1;
++	}
++
+ 	/* Pad PON data frames to ETH_ZLEN before entering QDMA. */
+ 	if (pon_data && unlikely(skb->len < ETH_ZLEN)) {
+ 		if (skb_put_padto(skb, ETH_ZLEN)) {
+@@ -3143,6 +3155,8 @@
+ 		netif_tx_stop_queue(txq);
+ 		q->txq_stopped = true;
+ 		spin_unlock_bh(&q->lock);
++		if (lab)
++			lab->result = -EBUSY;
+ 		rcu_read_unlock();
+ 
+ 		return NETDEV_TX_BUSY;
+@@ -3221,6 +3235,8 @@
+ 				TX_RING_CPU_IDX_MASK,
+ 				FIELD_PREP(TX_RING_CPU_IDX_MASK, index));
+ 
++	if (lab)
++		lab->result = 0;
+ 	spin_unlock_bh(&q->lock);
+ 	rcu_read_unlock();
+ 
+@@ -3234,5 +3250,7 @@
+ 	spin_unlock_bh(&q->lock);
+ error:
++	if (lab)
++		lab->result = -EIO;
+ 	if (pon_data)
+ 		atomic64_inc(&dev->pon_stats.tx_dropped);
+ 	dev_kfree_skb_any(skb);
+@@ -3245,7 +3263,7 @@
+ static netdev_tx_t airoha_dev_xmit(struct sk_buff *skb,
+ 				   struct net_device *netdev)
+ {
+-	return airoha_dev_xmit_common(skb, netdev, netdev_priv(netdev), NULL);
++	return airoha_dev_xmit_common(skb, netdev, netdev_priv(netdev), NULL, NULL);
+ }
+ 
+ static void airoha_pon_read_datapath_stats(
+@@ -4248,6 +4266,9 @@
+ 	.ndo_setup_tc		= airoha_dev_tc_setup,
+ };
+ 
++#include "airoha_vxlan_reinject.h"
++#include "airoha_vxlan_reinject_tx_impl.h"
++
+ int airoha_eth_pon_xmit_control(
+ 	struct net_device *pon_netdev, struct net_device *control_netdev,
+ 	struct sk_buff *skb, const struct airoha_pon_ctrl_tx_info *info)
+@@ -4270,7 +4291,7 @@
+ 	if (info->type == AIROHA_PON_CTRL_OMCI && info->channel)
+ 		goto drop;
+ 
+-	return airoha_dev_xmit_common(skb, control_netdev, dev, info);
++	return airoha_dev_xmit_common(skb, control_netdev, dev, info, NULL);
+ 
+ drop:
+ 	if (skb)
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.c
++++ b/drivers/net/ethernet/airoha/airoha_eth.c
+@@ -3082,6 +3082,6 @@
+ 		nboq = channel;
+ 	} else {
+-		tag = airoha_get_dsa_tag(skb, owner_netdev);
++		tag = lab ? 0 : airoha_get_dsa_tag(skb, owner_netdev);
+ 		msg0 = FIELD_PREP(QDMA_ETH_TXMSG_CHAN_MASK,
+ 				  qid / AIROHA_NUM_QOS_QUEUES) |
+ 		       FIELD_PREP(QDMA_ETH_TXMSG_QUEUE_MASK,
+@@ -3235,7 +3235,7 @@
+ 		q->txq_stopped = true;
+ 	}
+ 
+-	if (netif_xmit_stopped(txq) || !netdev_xmit_more())
++	if (lab || netif_xmit_stopped(txq) || !netdev_xmit_more())
+ 		airoha_qdma_rmw(qdma, REG_TX_CPU_IDX(qid),
+ 				TX_RING_CPU_IDX_MASK,
+ 				FIELD_PREP(TX_RING_CPU_IDX_MASK, index));
