@@ -1,12 +1,31 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 #include "airoha_vxlan_return_probe.h"
+#include "airoha_vxlan_gre_probe.h"
+
+static int airoha_gre_probe_readback(struct airoha_vxlan *v, unsigned int slot,
+                                      const u32 *expected)
+{
+ u32 bank_words[4];
+ unsigned int bank;
+ int err;
+
+ for (bank = 0; bank < 5; bank++) {
+  err = airoha_vxlan_table_read(v, slot, bank, bank_words);
+  if (err)
+   return err;
+  if (bank == 4 ? bank_words[3] != expected[0] :
+      memcmp(bank_words, expected + 1 + bank * 4, sizeof(bank_words)))
+   return -EIO;
+ }
+ return 0;
+}
 
 /* Fixed discrimination/DNAT rules; no caller tuple or arbitrary action input.
  * Both physical sources remain live for simultaneous same-tuple negatives.
  * The independent DUT watchdog must reboot after the all-DMA quarantine.
  */
 static int airoha_vxlan_return_probe_start(struct airoha_vxlan *v, int ifindex,
-                                           bool lan)
+                                           bool lan, bool gre)
 {
  struct airoha_vxlan_decap_probe *p = &v->probe;
  struct airoha_eth *eth = v->ppe->eth;
@@ -19,11 +38,12 @@ static int airoha_vxlan_return_probe_start(struct airoha_vxlan *v, int ifindex,
  struct net_device *bridge;
  __be32 client = cpu_to_be32(0xc0a863b3);
  unsigned int i;
- int err, cleanup;
+ int err, cleanup = 0, slot = 0;
+ u32 empty_template[AIROHA_VXLAN_WORDS] = {};
  bool submitted = false;
 
  lockdep_assert_held(&flow_offload_mutex);
- if (!READ_ONCE(eth->vxlan_return_reserved) || eth->vxlan_external_users)
+ if ((gre && !lan) || !READ_ONCE(eth->vxlan_return_reserved) || eth->vxlan_external_users)
   return -EOPNOTSUPP;
  owner = dev_get_by_index(&init_net, ifindex);
  if (!owner)
@@ -129,6 +149,25 @@ static int airoha_vxlan_return_probe_start(struct airoha_vxlan *v, int ifindex,
   entry.ipv4.l2.src_mac_lo = 0x6a01;
   entry.ipv4.l2.common.etype = ETH_P_IP;
  }
+ if (gre) {
+  entry.ipv4.new_tuple = entry.ipv4.orig_tuple;
+  err = airoha_gre_probe_template(p->words, data.eth.h_dest, data.eth.h_source);
+  if (err)
+   goto unlock;
+  slot = airoha_vxlan_slot_get(&v->pool, p->words, airoha_vxlan_write, v);
+  if (slot < 0) {
+   err = slot;
+   slot = 0;
+   goto unlock;
+  }
+  p->gre_slot = slot;
+  err = airoha_gre_probe_readback(v, slot, p->words);
+  if (!err)
+   err = airoha_gre_probe_encode((u32 *)&entry, slot);
+  p->gre_template_error = err;
+  if (err)
+   goto unlock;
+ }
  p->return_hash = g.hash;
  /* Even a failed commit may have changed SRAM: always invalidate it. */
  submitted = true;
@@ -176,6 +215,18 @@ unlock:
   if (!hwe || (hwe->ib1 & AIROHA_FOE_IB1_BIND_STATE))
    cleanup = -EIO;
   p->return_remove_error = cleanup;
+  if (cleanup) {
+   airoha_vxlan_fail_closed(v);
+   err = cleanup;
+  }
+ }
+ if (slot) {
+  bool safe = !submitted || !cleanup;
+
+  cleanup = airoha_vxlan_slot_put(&v->pool, slot, safe, airoha_vxlan_write, v);
+  if (!cleanup)
+   cleanup = airoha_gre_probe_readback(v, slot, empty_template);
+  p->gre_remove_error = cleanup;
   if (cleanup) {
    airoha_vxlan_fail_closed(v);
    err = cleanup;

@@ -3,7 +3,8 @@
 #define _AIROHA_VXLAN_GRE_FORMAT_H
 #include "airoha_vxlan_format.h"
 
-/* Offline encoder only: not connected to automatic admission or MMIO.
+/* Recovered encoder: only the bounded gre_lan probe may program it;
+ * not connected to automatic rule admission.
  * hw_nat.ko SHA25689c0abc88f666a3f..., FUN_00140d30 at0x140d30,
  * encap branch param2=0, layer3 branch param3=0. REA Evidence
  * ev_ba0a4751807cd67997c74e77535e315d5717ccecce80dd0f0fb047b27f9c92fa;

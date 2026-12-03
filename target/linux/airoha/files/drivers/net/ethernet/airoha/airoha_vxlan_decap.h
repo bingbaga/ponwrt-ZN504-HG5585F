@@ -38,5 +38,7 @@ struct airoha_vxlan_decap_probe {
 	int tx_error[6];
 	u32 return_hash, return_tx;
 	int return_bind_error, return_remove_error;
+ u32 gre_slot;
+ int gre_template_error, gre_remove_error;
 };
 #endif

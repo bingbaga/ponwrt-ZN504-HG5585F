@@ -125,6 +125,8 @@ static int airoha_vxlan_decap_show(struct seq_file *m, void *unused)
 	seq_printf(m, "return_probe hash %x tx %u bind_error %d remove_error %d\n",
 		   copy->return_hash, copy->return_tx, copy->return_bind_error,
 		   copy->return_remove_error);
+	seq_printf(m, "gre_probe slot %u template_error %d remove_error %d\n",
+		   copy->gre_slot, copy->gre_template_error, copy->gre_remove_error);
 	if (copy->peek_valid) {
 		seq_printf(m, "peek hash %x error %d words", copy->peek_hash,
 			   copy->peek_error);
@@ -509,10 +511,13 @@ static ssize_t airoha_vxlan_decap_write(struct file *file, const char __user *bu
   err = airoha_vxlan_reinject_start(v, ifindex, port, 1);
  } else if (sscanf(command, "bind_cpu %u %c", &ifindex, &extra) == 1) {
   mutex_lock(&flow_offload_mutex);
-  err = airoha_vxlan_return_probe_start(v, ifindex, false);
+  err = airoha_vxlan_return_probe_start(v, ifindex, false, false);
  } else if (sscanf(command, "nat_lan %u %c", &ifindex, &extra) == 1) {
   mutex_lock(&flow_offload_mutex);
-  err = airoha_vxlan_return_probe_start(v, ifindex, true);
+  err = airoha_vxlan_return_probe_start(v, ifindex, true, false);
+ } else if (sscanf(command, "gre_lan %u %c", &ifindex, &extra) == 1) {
+  mutex_lock(&flow_offload_mutex);
+  err = airoha_vxlan_return_probe_start(v, ifindex, true, true);
  } else if (sysfs_streq(command, "return_observe") ||
             sysfs_streq(command, "start_return")) {
   mutex_lock(&flow_offload_mutex);
