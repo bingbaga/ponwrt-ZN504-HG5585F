@@ -43,4 +43,9 @@ airoha_vxlan_return_action(bool valid, bool observe, bool bound, bool pending)
   return AIROHA_RETURN_SEND;
  return pending ? AIROHA_RETURN_PASS : AIROHA_RETURN_LEARN;
 }
+static inline bool airoha_vxlan_return_route_profile(bool routed, bool encap,
+                                                   bool vlan, u32 port_vlans)
+{
+ return routed && !encap && !vlan && !port_vlans;
+}
 #endif

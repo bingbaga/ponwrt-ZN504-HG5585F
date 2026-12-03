@@ -122,12 +122,15 @@ airoha_vxlan_return_flow_lookup(struct airoha_vxlan *v, struct net_device *idev,
   if (found)
    WRITE_ONCE(v->ret.flow_stage, 4);
   if (!found || found->tuple.dir != FLOW_OFFLOAD_DIR_REPLY ||
-      found->tuple.mtu < len || found->tuple.encap_num ||
-      found->tuple.bridge_path || found->tuple.dscp || found->tuple.bridge_vlan ||
-      found->tuple.port_vlans)
+      found->tuple.mtu < len || found->tuple.dscp)
    continue;
   flow = container_of(found, struct flow_offload, tuplehash[FLOW_OFFLOAD_DIR_REPLY]);
-  if (!airoha_vxlan_return_flow_oif(flow) || flow->ct != ct || flow->type != NF_FLOW_OFFLOAD_ROUTE ||
+  /* bridge_path describes a routed LAN bridge traversal too. It does not
+   * make this a bridge-only flow; the actual flow type is authoritative.
+   */
+  if (!airoha_vxlan_return_route_profile(flow->type == NF_FLOW_OFFLOAD_ROUTE,
+       found->tuple.encap_num, found->tuple.bridge_vlan, found->tuple.port_vlans) ||
+      !airoha_vxlan_return_flow_oif(flow) || flow->ct != ct ||
       !test_bit(NF_FLOW_SNAT, &flow->flags) || test_bit(NF_FLOW_DNAT, &flow->flags) ||
       test_bit(NF_FLOW_TEARDOWN, &flow->flags) || test_bit(NF_FLOW_CLOSING, &flow->flags) ||
       (__s32)(READ_ONCE(flow->timeout) - (u32)jiffies) <= 0)
