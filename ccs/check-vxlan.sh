@@ -22,21 +22,15 @@ mkdir -p "$stage/$pdir"
 cp "$kdir/$pdir/airoha_eth.h" "$kdir/$pdir/airoha_eth.c" \
     "$kdir/$pdir/airoha_ppe.c" "$kdir/$pdir/airoha_wed.h" \
     "$kdir/$pdir/airoha_wed.c" "$stage/$pdir/"
-# Upstream 996 follows the private hook and changes its call context. Unwind
-# that tracked patch first, then restore the same upstream patch after992.
-compat="$root/src/target/linux/airoha/patches-6.18/996-net-airoha-fix-ipv6-wed-and-bridge-smac.patch"
-if [[ -f $compat ]]; then
-    cmp "$compat" "$checkout/target/linux/airoha/patches-6.18/${compat##*/}"
-    python3 "$checkout/ccs/reverse-private-patch.py" "$stage" "$compat"
-fi
+# Normalize only the upstream996 call argument on the staging copy. The
+# helper checks exact context and restores the bridge argument before sync.
+python3 "$checkout/ccs/vxlan-upstream-context.py" "$stage/$pdir/airoha_ppe.c" normalize
 previous="$cache/tmp/vxlan-applied.patch"
 if [[ -f $previous ]]; then
     python3 "$checkout/ccs/reverse-private-patch.py" "$stage" "$previous"
 fi
 patch --batch --fuzz=0 -p1 -d "$stage" -i "$input"
-if [[ -f $compat ]]; then
-    patch --batch --fuzz=0 -p1 -d "$stage" -i "$compat"
-fi
+python3 "$checkout/ccs/vxlan-upstream-context.py" "$stage/$pdir/airoha_ppe.c" restore
 # Only the private hook files are updated, after exact patching of a copy.
 rsync -rc "$stage/$pdir/" "$kdir/$pdir/"
 rsync -rc "$checkout/target/linux/airoha/files/$pdir/" "$kdir/$pdir/"
