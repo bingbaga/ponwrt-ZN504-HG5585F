@@ -69,7 +69,7 @@ static unsigned int airoha_vxlan_return_rx(void *priv, struct sk_buff *skb,
   };
   flow = airoha_vxlan_return_flow_lookup(v, skb->dev, f->ct, &f->key,
                                         skb->len, &flowtable);
-  valid = flow && flow->tuplehash[FLOW_OFFLOAD_DIR_REPLY].tuple.ifidx == f->odev->ifindex &&
+  valid = flow && airoha_vxlan_return_flow_oif(flow) == f->flow_oif &&
           airoha_vxlan_return_same_lease(&f->lease, &live_lease) &&
           airoha_vxlan_return_ct_ok(v, f->ct);
   if (!valid) {
