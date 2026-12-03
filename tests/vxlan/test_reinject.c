@@ -6,13 +6,19 @@ int main(void)
 {
  const u8 mac[6]={0x02,0,0,0,0,1};
  struct airoha_vxlan_reinject_frame f;
- struct airoha_vxlan_reinject_gate g={.initialized=true,.enabled=true,
-  .miss=3,.cpus={0x500,0},.tx_blocked=true};
+ struct airoha_vxlan_reinject_gate g = {
+  .initialized = true, .enabled = true, .miss = 3,
+  .cpus = { 0x500, 0 }, .tx_blocked = true,
+  .wed_attach_blocked = true,
+ };
  assert(airoha_vxlan_reinject_admit(&g));
  g.initialized=false;assert(!airoha_vxlan_reinject_admit(&g));g.initialized=true;
  g.cpus[1]=1;assert(!airoha_vxlan_reinject_admit(&g));g.cpus[1]=0;
  g.tx_blocked=false;assert(!airoha_vxlan_reinject_admit(&g));g.tx_blocked=true;
  g.npu=true;assert(!airoha_vxlan_reinject_admit(&g));g.npu=false;
+ g.wed_attach_blocked = false;
+ assert(!airoha_vxlan_reinject_admit(&g));
+ g.wed_attach_blocked = true;
  g.busy=true;assert(!airoha_vxlan_reinject_admit(&g));g.busy=false;
  g.miss=2;assert(!airoha_vxlan_reinject_admit(&g));g.miss=3;
  for(unsigned i=0;i<3;i++) {

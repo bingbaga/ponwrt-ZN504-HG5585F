@@ -419,3 +419,84 @@ Decapsulation is deliberately not advertised without VNI-key validation.
  	src_port = eth->soc->ops.get_sport(port, dev->nbq);
  	if (src_port < 0)
  		return src_port;
+
+--- a/drivers/net/ethernet/airoha/airoha_eth.h
++++ b/drivers/net/ethernet/airoha/airoha_eth.h
+@@ -789,6 +789,7 @@ struct airoha_eth {
+ 	struct airoha_npu __rcu *npu;
+ 
+ 	struct airoha_ppe *ppe;
++	bool vxlan_reinject_wed_blocked;
+ 	struct rhashtable flow_table;
+ 
+ 	struct reset_control_bulk_data rsts[AIROHA_MAX_NUM_RSTS];
+
+--- a/drivers/net/ethernet/airoha/airoha_wed.h
++++ b/drivers/net/ethernet/airoha/airoha_wed.h
+@@ -20,6 +20,7 @@ int airoha_wed_flow_add(int index);
+ void airoha_wed_flow_remove(int index);
+ bool airoha_wed_is_active(struct airoha_eth *eth, u8 idx);
++bool airoha_wed_block_attach(struct airoha_eth *eth);
+ void airoha_wed_fe_reset(void);
+ void airoha_wed_fe_reset_complete(void);
+ #else
+@@ -48,6 +49,11 @@ static inline bool airoha_wed_is_active(struct airoha_eth *eth, u8 idx)
+ 	return false;
+ }
+ 
++static inline bool airoha_wed_block_attach(struct airoha_eth *eth)
++{
++	return true;
++}
++
+ static inline void airoha_wed_fe_reset(void)
+ {
+ }
+
+--- a/drivers/net/ethernet/airoha/airoha_wed.c
++++ b/drivers/net/ethernet/airoha/airoha_wed.c
+@@ -359,6 +359,13 @@ found:
+ 			return NULL;
+ 		}
+ 
++		if (READ_ONCE(hw->airoha->vxlan_reinject_wed_blocked)) {
++			dev_warn(device,
++				 "wed assign: WED%d attach blocked by VXLAN lab quarantine\n",
++				 hw->index);
++			return NULL;
++		}
++
+ 		if (hw->wed_dev) {
+ 			dev_warn(device,
+ 				 "wed assign: WED%d is already attached\n",
+@@ -1463,6 +1470,29 @@ bool airoha_wed_is_active(struct airoha_eth *eth, u8 idx)
+ 	return hw && hw->airoha == eth && READ_ONCE(hw->wed_dev) != NULL;
+ }
+ 
++bool airoha_wed_block_attach(struct airoha_eth *eth)
++{
++	bool blocked = true;
++	int i;
++
++	/* mtk_wed_attach() holds the same lock while selecting hardware and
++	 * publishing hw->wed_dev. Keep the block latched until reboot.
++	 */
++	mutex_lock(&hw_lock);
++	for (i = 0; i < ARRAY_SIZE(hw_list); i++) {
++		struct mtk_wed_hw *hw = hw_list[i];
++
++		if (hw && hw->airoha == eth && hw->wed_dev) {
++			blocked = false;
++			break;
++		}
++	}
++	if (blocked)
++		WRITE_ONCE(eth->vxlan_reinject_wed_blocked, true);
++	mutex_unlock(&hw_lock);
++
++	return blocked;
++}
++
+ /* WED v1 leaves wireless receive processing on the CPU. */
+ static void
+ mtk_wed_ppe_check(struct mtk_wed_device *dev, struct sk_buff *skb,

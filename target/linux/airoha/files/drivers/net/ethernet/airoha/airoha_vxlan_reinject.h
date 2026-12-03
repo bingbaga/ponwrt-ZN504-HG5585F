@@ -7,7 +7,7 @@
 
 struct airoha_vxlan_reinject_gate {
 	u32 cpus[2], miss;
-	bool initialized, enabled, tx_blocked, npu, busy;
+	bool initialized, enabled, tx_blocked, wed_attach_blocked, npu, busy;
 };
 
 static inline bool
@@ -16,6 +16,7 @@ airoha_vxlan_reinject_admit(const struct airoha_vxlan_reinject_gate *g)
 	unsigned int i;
 
 	if (!g->initialized || !g->enabled || !g->tx_blocked ||
+	    !g->wed_attach_blocked ||
 	    g->npu || g->busy || g->miss != 3)
 		return false;
 	for (i = 0; i < 16; i++) {

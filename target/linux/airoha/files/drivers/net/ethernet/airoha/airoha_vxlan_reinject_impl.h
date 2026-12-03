@@ -76,7 +76,6 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 	if (!owner || !netif_running(netdev) ||
 	    test_bit(AIROHA_DEV_F_PON, &owner->flags) ||
 	    rcu_access_pointer(eth->npu) ||
-	    airoha_wed_is_active(eth, 0) || airoha_wed_is_active(eth, 1) ||
 	    !list_empty(&v->ppe->wed_block_cb_list)) {
 		err = -EOPNOTSUPP;
 		goto out;
@@ -89,6 +88,14 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 			err = -EBUSY;
 			goto out;
 		}
+	/* Serialize with WED publication and leave attachment blocked until the
+	 * hardware reboot that also releases RX/TX quarantine.
+	 */
+	gate.wed_attach_blocked = airoha_wed_block_attach(eth);
+	if (!gate.wed_attach_blocked) {
+		err = -EOPNOTSUPP;
+		goto out;
+	}
 	p->stage = 11;
 	err = airoha_vxlan_decap_isolate(v);
 	if (err)

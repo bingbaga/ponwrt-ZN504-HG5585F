@@ -397,9 +397,10 @@ server观察到源199.100，证明确经DUT WAN。之后初始化标志变为1�
 
 两个PPE的input2默认CPU端口为5，其余已解码nibble为0；这只是默认
 出口配置，不是入口授权或VNI匹配。GDM1/3/4 forwarding raw分别为
-`07f04444/17f14444/17f14444`，GDM2为`07f18888`。按现有端口枚举，
-两组PPE都出现在物理GDM转发配置中，不能直接把第二PPE宣称为CPU
-专用可信域。是否有额外入口match/classifier仍未证实。
+`07f04444/17f14444/17f14444`，其中nibble4表示硬件命名的PPE1，即
+零基PPE0。GDM2的`07f18888`指向硬件PPE2，即零基PPE1。后续驱动补丁
+还允许GDM3/GDM4在WAN/QoS模式下切换到硬件PPE2。当前快照没有证明
+第二张表是CPU专用域，也没有完成这些物理模式的入口负例。
 
 收尾30项配置哈希与刷前完全一致。Web根路径200，实际LuCI表单登录
 302后状态页200；MaxLinear GPY211C绑定、carrier1、WAN默认路由正常，
@@ -440,9 +441,9 @@ quarantine。独立45秒强制重启看门狗覆盖脚本异常。
 
 向PPE0回注的6个CPU帧和LAN物理入口的6个对照帧全部返回FOE hash
 `0x1b3c`。三种VLAN形态的20字学习快照中，除第一个随时间和报文进度
-变化的控制字外，其余19字完全相同。IP、端口和payload构成同一个
-IPv4 HNAPT学习键，VID226/227没有建立独立表域，也没有出现CPU来源
-字段。
+变化的控制字外，其余19字完全相同。这个结果没有显示VID226/227建立
+独立表域，也没有显示稳定的CPU与物理入口差异。快照中虽然含测试
+payload，不能据此把payload认定为硬件匹配键。
 
 CPU返回descriptor的msg0为`00000038`，msg1高位为`200d/200e`；LAN
 物理返回msg0为`00010000/00410000`，msg1高位为`2a8d/2a8e`。这些
@@ -455,16 +456,18 @@ descriptor差异可以在CPU收到报文后区分来源，但没有进入已读�
 PPE0的`0x1b3c`。这证明本次CPU回注可以选择第二张表，且GDM1/LAN
 对照流量没有随之进入第二张表。
 
-第二张表仍不是CPU独占域。当前内核的GDM转发配置明确要求GDM3和GDM4
-使用PPE1，本机WAN `lan1`正是GDM4；初始化后的寄存器读数也显示
-GDM3/GDM4 forwarding为`17f14444`。试验为了安全在回注前关闭GDM4，
-所以没有在同一quarantine窗口开放WAN做物理输入。源码路径已经给出
-物理入口到PPE1的直接通路，不能把“LAN物理帧只进PPE0”外推成
-“物理流量无法进入PPE1”。
+这个结果尚未证明第二张表是CPU独占域。寄存器中的GDM1/3/4
+`...4444`指向硬件PPE1，即零基PPE0；GDM2的`...8888`才指向硬件
+PPE2，即本次CPU选择的零基PPE1。驱动还允许GDM3/GDM4在WAN/QoS模式
+下切换到硬件PPE2。试验为了安全在回注前关闭GDM4、PON和WED，没有在
+同一quarantine窗口覆盖GDM2或GDM3/GDM4动态WAN模式。因此只能证明
+CPU可选择第二张表且当前LAN/GDM1对照流量仍在第一张表，不能外推成
+所有物理流量都无法进入第二张表。
 
-因此，PPE1表区、VID e2/e3、QDMA channel或descriptor来源位都不能
-作为CPU验证后的可信授权。硬件逐包VNI匹配仍未找到，CPU/PPE回注域的
-替代条件也未通过。没有继续实现CPU-output BIND规则，IPv4 VXLAN自动
+因此，零基PPE1表区、VID e2/e3、QDMA channel或descriptor来源位目前
+都不能作为CPU验证后的可信授权。硬件逐包VNI匹配仍未找到；第二张表
+还缺GDM2及GDM3/GDM4动态WAN模式的物理入口负例，CPU/PPE回注域的替代
+条件也未通过。没有继续实现CPU-output BIND规则，IPv4 VXLAN自动
 解封装保持软件路径。
 
 ### 11.4 恢复和产物
@@ -486,3 +489,23 @@ Web根路径200，LuCI空密码root表单登录302，登录后状态页200。
 `output/vxlan-reinject-trials/`。最终镜像和设备验收分别位于
 `output/vxlan-reinject-final-image/`与
 `output/vxlan-reinject-final-device/`，配置备份不提交Git。
+
+### 11.5 最终复核和代码修正
+
+最终复核发现两轮实测固件只瞬时读取WED active状态，没有与WED自己的
+`hw_lock`串行化。两轮脚本都先执行`wifi down`并卸载`mt7915e`，归档中
+没有重连证据；这个条件仍不能被表述成整个quarantine期间的不变量。
+它不改变已经捕获的hash和80字快照，但会削弱“所有可能的硬件入口均已
+隔离”的证明，而本节本来就没有据此授权BIND。
+
+后续代码修正增加了reboot-latched WED attach block。实验入口在WED的
+`hw_lock`下确认没有已发布设备并锁存block，`mtk_wed_assign()`在同一锁
+下拒绝新设备，准入结构也要求该block已经建立。锁存与RX/TX quarantine
+一样只由硬件重启解除。host负例先验证缺少这个字段时编译失败，再验证
+未锁存时拒绝准入；完整VXLAN host suite为9/9。
+
+仍保留三个归档限制：TX构造的msg0/msg1没有单独保存，脚本的简化
+`latched/refused`状态需要结合原始`after/capture`区分部分提交和无返回，
+最终`sysupgrade -T`记录保存了签名成功输出但没有单独保存退出码。因此
+结论依赖现有原始RX descriptor、提交计数、镜像签名和重启后版本的组合
+证据，不把这些限制描述成已经额外测量。
