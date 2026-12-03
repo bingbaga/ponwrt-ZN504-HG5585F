@@ -20,4 +20,8 @@ static inline bool airoha_vxlan_reserved_inject_ready(bool reserved, bool isolat
 {
  return reserved && isolated && !quarantine && observing;
 }
+static inline bool airoha_vxlan_return_isolated(bool reserved, bool probe)
+{
+ return reserved || probe;
+}
 #endif

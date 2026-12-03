@@ -1,3 +1,4 @@
+#include "airoha_vxlan_return_domain.h"
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Private extension, included only by airoha_ppe.c after its FOE helpers. */
 #include <linux/module.h>
@@ -117,7 +118,9 @@ static bool airoha_vxlan_faulted(struct airoha_ppe *ppe)
 
 static bool airoha_vxlan_probe_isolated(struct airoha_ppe *ppe)
 {
-	return ppe->vxlan && ppe->vxlan->probe.isolated;
+	return airoha_vxlan_return_isolated(
+		READ_ONCE(ppe->eth->vxlan_return_reserved),
+		ppe->vxlan && READ_ONCE(ppe->vxlan->probe.isolated));
 }
 
 /* If invalidation cannot be confirmed, stop PPE and prohibit automatic

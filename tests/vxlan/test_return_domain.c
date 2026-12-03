@@ -17,5 +17,9 @@ int main(void)
  assert(!airoha_vxlan_reserved_inject_ready(true, false, false, true));
  assert(!airoha_vxlan_reserved_inject_ready(true, true, true, true));
  assert(!airoha_vxlan_reserved_inject_ready(true, true, false, false));
+ assert(airoha_vxlan_return_isolated(true, false));
+ assert(airoha_vxlan_return_isolated(true, true));
+ assert(airoha_vxlan_return_isolated(false, true));
+ assert(!airoha_vxlan_return_isolated(false, false));
  puts("VXLAN parked PON admission and reserved physical forwarding: PASS");
 }

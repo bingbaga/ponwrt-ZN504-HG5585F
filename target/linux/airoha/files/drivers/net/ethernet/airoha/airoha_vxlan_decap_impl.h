@@ -198,7 +198,8 @@ static int airoha_vxlan_decap_stop_locked(struct airoha_vxlan *v)
   v->pool.slots[p->candidate.slot - 32].poisoned = true;
  }
  p->programmed = false;
- p->isolated = p->state.quarantine;
+ p->isolated = airoha_vxlan_return_isolated(
+     READ_ONCE(v->ppe->eth->vxlan_return_reserved), p->state.quarantine);
  if (p->dev) {
   dev_put(p->dev);
   p->dev = NULL;
