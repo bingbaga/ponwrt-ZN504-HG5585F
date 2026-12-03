@@ -546,6 +546,7 @@ static void airoha_vxlan_return_init(struct airoha_vxlan *v)
 static void airoha_vxlan_return_fini(struct airoha_vxlan *v)
 {
  struct airoha_return_flow *f, *tmp;
+ LIST_HEAD(garbage);
 
  WRITE_ONCE(v->ret.enabled, false);
  if (v->ret.post_registered)
@@ -557,8 +558,12 @@ static void airoha_vxlan_return_fini(struct airoha_vxlan *v)
  }
  spin_lock_bh(&ppe_lock);
  airoha_vxlan_return_flush_locked(v);
+ /* Notifier and already-entered DMA readers use ppe_lock too. Detach
+  * the shared list before dropping it; release references afterwards.
+  */
+ list_splice_init(&v->ret.flows, &garbage);
  spin_unlock_bh(&ppe_lock);
- list_for_each_entry_safe(f, tmp, &v->ret.flows, node) {
+ list_for_each_entry_safe(f, tmp, &garbage, node) {
   list_del(&f->node);
   airoha_vxlan_return_free(f);
  }
