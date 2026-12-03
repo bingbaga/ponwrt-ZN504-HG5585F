@@ -100,12 +100,14 @@ static int airoha_vxlan_reinject_start(struct airoha_vxlan *v,
 	}
 	p->stage = 11;
 	if (airoha_vxlan_reserved_inject_ready(
-            READ_ONCE(eth->vxlan_return_reserved), READ_ONCE(p->isolated),
-            READ_ONCE(p->state.quarantine),
-            READ_ONCE(p->state.mode) == VXLAN_DECAP_OBSERVE))
-        err = 0; /* Reservation has continuously excluded all BIND writers. */
-    else
-        err = airoha_vxlan_decap_isolate(v);
+		    READ_ONCE(eth->vxlan_return_reserved), READ_ONCE(p->isolated),
+		    READ_ONCE(p->state.quarantine),
+		    READ_ONCE(p->state.mode) == VXLAN_DECAP_OBSERVE)) {
+		/* Reservation has continuously excluded all BIND writers. */
+		err = 0;
+	} else {
+		err = airoha_vxlan_decap_isolate(v);
+	}
 	if (err)
 		goto out;
 	spin_lock_bh(&ppe_lock);
