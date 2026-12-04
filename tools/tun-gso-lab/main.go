@@ -57,10 +57,11 @@ func run(tun *os.File, conn *net.UDPConn, key []byte, seconds int, server bool) 
 	deadline := time.Now().Add(time.Duration(seconds) * time.Second)
 	tunPackets := make(chan []byte)
 	tunErrors := make(chan error, 1)
+	tunFD := int(tun.Fd())
 	go func() {
 		buf := make([]byte, 64*1024)
 		for {
-			n, err := syscall.Read(int(tun.Fd()), buf)
+			n, err := syscall.Read(tunFD, buf)
 			if err != nil {
 				tunErrors <- err
 				return
@@ -97,7 +98,7 @@ func run(tun *os.File, conn *net.UDPConn, key []byte, seconds int, server bool) 
 		n, addr, err := conn.ReadFromUDP(buf)
 		if err == nil && n > 0 {
 			xor(buf[:n], key)
-			if _, err = syscall.Write(int(tun.Fd()), buf[:n]); err != nil {
+			if _, err = syscall.Write(tunFD, buf[:n]); err != nil {
 				return err
 			}
 			rx++
