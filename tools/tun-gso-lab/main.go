@@ -55,36 +55,49 @@ func xor(buf, key []byte) {
 func run(tun *os.File, conn *net.UDPConn, key []byte, seconds int, server bool) error {
 	var tx, rx, txBytes, rxBytes uint64
 	deadline := time.Now().Add(time.Duration(seconds) * time.Second)
+	tunPackets := make(chan []byte)
+	tunErrors := make(chan error, 1)
+	go func() {
+		buf := make([]byte, 64*1024)
+		for {
+			n, err := syscall.Read(int(tun.Fd()), buf)
+			if err != nil {
+				tunErrors <- err
+				return
+			}
+			if n > 0 {
+				packet := append([]byte(nil), buf[:n]...)
+				tunPackets <- packet
+			}
+		}
+	}()
 	buf := make([]byte, 64*1024)
 	for time.Now().Before(deadline) {
-		_ = tun.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
-		n, err := tun.Read(buf)
-		if err == nil && n > 0 {
-			xor(buf[:n], key)
+		select {
+		case packet := <-tunPackets:
+			xor(packet, key)
 			if a := peer(conn); server && a != nil {
-				_, err = conn.WriteToUDP(buf[:n], a)
+				_, err := conn.WriteToUDP(packet, a)
+				if err != nil {
+					return err
+				}
 			} else if !server {
-				_, err = conn.Write(buf[:n])
-			} else {
-				err = nil
-			}
-			if err != nil {
-				return err
+				if _, err := conn.Write(packet); err != nil {
+					return err
+				}
 			}
 			tx++
-			txBytes += uint64(n)
-		}
-		if ne, ok := err.(net.Error); ok && ne.Timeout() {
-			err = nil
-		}
-		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
+			txBytes += uint64(len(packet))
+		case err := <-tunErrors:
 			return err
+		default:
 		}
+
 		_ = conn.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
 		n, addr, err := conn.ReadFromUDP(buf)
 		if err == nil && n > 0 {
 			xor(buf[:n], key)
-			if _, err = tun.Write(buf[:n]); err != nil {
+			if _, err = syscall.Write(int(tun.Fd()), buf[:n]); err != nil {
 				return err
 			}
 			rx++
