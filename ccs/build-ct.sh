@@ -23,7 +23,8 @@ for feed in feeds/*/.git; do
 done > "$output/feed-revisions"
 
 # Match the Actions baseline before applying the CT-only build overrides.
-./scripts/kconfig.pl + configs/an7581.config configs/release.config |
+./scripts/kconfig.pl + configs/an7581.config configs/release.config \
+    target/linux/airoha/hg5585f-ct/research.config |
     sed -E '/^(# )?CONFIG_TARGET_(DEVICE_)?airoha_an7581_DEVICE_/d; /^(# )?CONFIG_TARGET_DEVICE_PACKAGES_/d; /^(# )?CONFIG_(TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|CCACHE_DIR|PACKAGE_honk|PACKAGE_luci-app-honk|PACKAGE_luci-i18n-honk-[^ =]*|PACKAGE_iwinfo|KERNEL_DEBUG_INFO|KERNEL_DEBUG_INFO_REDUCED|KERNEL_DEBUG_INFO_BTF|KERNEL_DEBUG_INFO_BTF_MODULES|KERNEL_MODULE_ALLOW_BTF_MISMATCH|KERNEL_KPROBES|KERNEL_BPF_EVENTS)(=| is not set)/d' > .config
 printf '%s\n' \
     'CONFIG_TARGET_airoha=y' \
@@ -38,6 +39,12 @@ printf '%s\n' \
     '# CONFIG_PACKAGE_luci-app-honk is not set' \
     '# CONFIG_PACKAGE_luci-i18n-honk-zh-cn is not set' \
     '# CONFIG_PACKAGE_iwinfo is not set' >> .config
+# The wifi/offload-fixes branch ships these RV32 corrections as explicit
+# opt-ins. Enable the complete dependency chain for the CT test image.
+printf '%s\n' \
+    'CONFIG_AIROHA_MT7916_TDMA_LENGTH_GUARD=y' \
+    'CONFIG_AIROHA_MT7916_PIPELINE_ORDER=y' \
+    'CONFIG_AIROHA_MT7916_TDMA_ENQUEUE_LOCK=y' >> .config
 printf '%s\n' \
     'CONFIG_KERNEL_DEBUG_INFO=y' \
     '# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set' \
