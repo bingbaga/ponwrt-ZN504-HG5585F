@@ -2,17 +2,12 @@ From: Enceka <enceka@yeah.net>
 Subject: [PATCH] net: airoha: reset cached state before rebinding a flow
 
 Restore BIND after matching an installed software flow whose cached IB1
-state was replaced by a hardware FIN state. The current VXLAN-aware flow
-path already performs the commit and bind-failure handling, so this patch
-only resets the cached state before that existing commit.
+state was replaced by a hardware FIN state. This patch is aligned to the
+current VXLAN-aware PPE flow path and only resets the cached state.
 
 --- a/drivers/net/ethernet/airoha/airoha_ppe.c
 +++ b/drivers/net/ethernet/airoha/airoha_ppe.c
-@@ -1243,6 +1243,9 @@
-		if (e->vxlan_stale || !airoha_vxlan_rx_match(ppe, e, skb, rx_wlan) ||
-		    !airoha_ppe_foe_compare_entry(e, hwe))
-			continue;
- 
+@@ -1247,0 +1247,3 @@
 +		e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
 +		e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
 +				 AIROHA_FOE_STATE_BIND);
