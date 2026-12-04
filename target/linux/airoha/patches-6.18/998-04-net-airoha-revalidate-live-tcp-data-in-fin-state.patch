@@ -59,16 +59,6 @@ The mt76 caller remains opt-in and requires this callback.
  			state = FIELD_GET(AIROHA_FOE_IB1_BIND_STATE, hwe->ib1);
  			if (state != AIROHA_FOE_STATE_BIND) {
  				e->hash = 0xffff;
-@@ -1197,6 +1207,9 @@
- 			continue;
- 		}
- 
-+		if (fin_relearn && ((hwe->ib1 ^ e->data.ib1) &
-+				    AIROHA_FOE_IB1_BIND_PACKET_TYPE))
-+			continue;
- 		if (!airoha_ppe_foe_compare_entry(e, hwe))
- 			continue;
- 
 @@ -1210,6 +1223,8 @@
  
  	if (commit_done)
