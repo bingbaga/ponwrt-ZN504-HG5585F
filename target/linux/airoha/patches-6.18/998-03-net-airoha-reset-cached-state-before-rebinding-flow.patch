@@ -1,17 +1,27 @@
 From: Enceka <enceka@yeah.net>
 Subject: [PATCH] net: airoha: reset cached state before rebinding a flow
 
-Restore BIND after matching an installed software flow whose cached IB1
-state was replaced by a hardware FIN state. This patch is aligned to the
-current VXLAN-aware PPE flow path and only resets the cached state.
+Restore BIND after matching an installed software flow whose cached IB1 state was replaced by a hardware FIN state.
 
 --- a/drivers/net/ethernet/airoha/airoha_ppe.c
 +++ b/drivers/net/ethernet/airoha/airoha_ppe.c
-@@ -1243,6 +1243,9 @@
- 		if (e->vxlan_stale || !airoha_vxlan_rx_match(ppe, e, skb, rx_wlan) ||
- 		    !airoha_ppe_foe_compare_entry(e, hwe))
- 			continue;
+@@ -1238,17 +1238,20 @@
+ 					airoha_ppe_foe_remove_flow(ppe, e);
+ 				}
+ 				continue;
+ 			}
  
-+		e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
-+		e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
-+				 AIROHA_FOE_STATE_BIND);
+ 			if (e->vxlan_stale || !airoha_vxlan_rx_match(ppe, e, skb, rx_wlan) ||
+ 			    !airoha_ppe_foe_compare_entry(e, hwe))
+ 				continue;
+ 
++			e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
++			e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
++					 AIROHA_FOE_STATE_BIND);
+ 			if (airoha_ppe_foe_commit_entry(ppe, &e->data, hash, rx_wlan) &&
+ 			    e->vxlan_slot) {
+ 				airoha_vxlan_bind_failed(ppe);
+ 				goto unlock;
+ 			}
+ 			commit_done = true;
+ 			e->hash = hash;
