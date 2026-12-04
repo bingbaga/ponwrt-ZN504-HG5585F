@@ -3,11 +3,12 @@ package main
 
 import (
 	"encoding/hex"
-	"errors"
 	"flag"
 	"fmt"
 	"net"
 	"os"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
@@ -52,76 +53,166 @@ func xor(buf, key []byte) {
 		buf[i] ^= key[i%len(key)]
 	}
 }
+
+type transferStats struct {
+	tx      atomic.Uint64
+	rx      atomic.Uint64
+	txBytes atomic.Uint64
+	rxBytes atomic.Uint64
+}
+
 func run(tun *os.File, conn *net.UDPConn, key []byte, seconds int, server bool) error {
-	var tx, rx, txBytes, rxBytes uint64
 	deadline := time.Now().Add(time.Duration(seconds) * time.Second)
-	tunPackets := make(chan []byte)
+	tunPackets := make(chan []byte, 256)
 	tunErrors := make(chan error, 1)
-	tunFD := int(tun.Fd())
+	done := make(chan struct{})
+	tunFD, err := syscall.Dup(int(tun.Fd()))
+	if err != nil {
+		return err
+	}
+	if err := syscall.SetNonblock(tunFD, true); err != nil {
+		_ = syscall.Close(tunFD)
+		return err
+	}
+	var closeOnce sync.Once
+	stop := func() {
+		closeOnce.Do(func() {
+			close(done)
+			_ = syscall.Close(tunFD)
+		})
+	}
+	defer stop()
+
+	var stats transferStats
+	var wg sync.WaitGroup
+	wg.Add(3)
 	go func() {
+		defer wg.Done()
 		buf := make([]byte, 64*1024)
 		for {
 			n, err := syscall.Read(tunFD, buf)
 			if err != nil {
-				tunErrors <- err
+				if err == syscall.EAGAIN || err == syscall.EWOULDBLOCK {
+					select {
+					case <-done:
+						return
+					case <-time.After(100 * time.Microsecond):
+						continue
+					}
+				}
+				select {
+				case tunErrors <- err:
+				default:
+				}
 				return
 			}
 			if n > 0 {
 				packet := append([]byte(nil), buf[:n]...)
-				tunPackets <- packet
+				select {
+				case tunPackets <- packet:
+				case <-done:
+					return
+				}
 			}
 		}
 	}()
-	buf := make([]byte, 64*1024)
-	for time.Now().Before(deadline) {
-		select {
-		case packet := <-tunPackets:
+	go func() {
+		defer wg.Done()
+		for {
+			var packet []byte
+			select {
+			case packet = <-tunPackets:
+			case <-done:
+				return
+			}
 			xor(packet, key)
-			if a := peer(conn); server && a != nil {
-				_, err := conn.WriteToUDP(packet, a)
-				if err != nil {
-					return err
+			if server {
+				if a := peer(); a != nil {
+					if _, err := conn.WriteToUDP(packet, a); err != nil {
+						select {
+						case tunErrors <- err:
+						default:
+						}
+						return
+					}
 				}
-			} else if !server {
-				if _, err := conn.Write(packet); err != nil {
-					return err
+			} else if _, err := conn.Write(packet); err != nil {
+				select {
+				case tunErrors <- err:
+				default:
 				}
+				return
 			}
-			tx++
-			txBytes += uint64(len(packet))
-		case err := <-tunErrors:
-			return err
-		default:
+			stats.tx.Add(1)
+			stats.txBytes.Add(uint64(len(packet)))
 		}
+	}()
 
-		_ = conn.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
-		n, addr, err := conn.ReadFromUDP(buf)
-		if err == nil && n > 0 {
-			xor(buf[:n], key)
-			if _, err = syscall.Write(tunFD, buf[:n]); err != nil {
-				return err
+	_ = conn.SetReadDeadline(deadline)
+	go func() {
+		defer wg.Done()
+		buf := make([]byte, 64*1024)
+		for {
+			n, addr, err := conn.ReadFromUDP(buf)
+			if err != nil {
+				if ne, ok := err.(net.Error); ok && ne.Timeout() {
+					return
+				}
+				select {
+				case tunErrors <- err:
+				default:
+				}
+				return
 			}
-			rx++
-			rxBytes += uint64(n)
 			if server {
 				setPeer(addr)
 			}
+			xor(buf[:n], key)
+			if _, err = syscall.Write(tunFD, buf[:n]); err != nil {
+				select {
+				case tunErrors <- err:
+				default:
+				}
+				return
+			}
+			stats.rx.Add(1)
+			stats.rxBytes.Add(uint64(n))
 		}
-		if ne, ok := err.(net.Error); ok && ne.Timeout() {
-			err = nil
-		}
-		if err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
-			return err
-		}
+	}()
+
+	select {
+	case err := <-tunErrors:
+		stop()
+		wg.Wait()
+		return err
+	case <-time.After(time.Until(deadline)):
+		stop()
+		wg.Wait()
 	}
-	fmt.Printf("tx_packets=%d tx_bytes=%d rx_packets=%d rx_bytes=%d\n", tx, txBytes, rx, rxBytes)
+
+	fmt.Printf("tx_packets=%d tx_bytes=%d rx_packets=%d rx_bytes=%d\n",
+		stats.tx.Load(), stats.txBytes.Load(), stats.rx.Load(), stats.rxBytes.Load())
 	return nil
 }
 
 var currentPeer *net.UDPAddr
+var peerMu sync.RWMutex
 
-func peer(*net.UDPConn) *net.UDPAddr { return currentPeer }
-func setPeer(a *net.UDPAddr)         { currentPeer = a }
+func peer() *net.UDPAddr {
+	peerMu.RLock()
+	defer peerMu.RUnlock()
+	if currentPeer == nil {
+		return nil
+	}
+	copy := *currentPeer
+	return &copy
+}
+
+func setPeer(a *net.UDPAddr) {
+	peerMu.Lock()
+	currentPeer = a
+	peerMu.Unlock()
+}
 func main() {
 	listen := flag.String("listen", "", "UDP listen address")
 	connect := flag.String("connect", "", "UDP peer address")
