@@ -23,7 +23,7 @@ for feed in feeds/*/.git; do
 done > "$output/feed-revisions"
 
 # Match the Actions baseline before applying the CT-only build overrides.
-./scripts/kconfig.pl + configs/an7581.config configs/release.config \
+./scripts/kconfig.pl + + configs/an7581.config configs/release.config \
     target/linux/airoha/hg5585f-ct/research.config |
     sed -E '/^(# )?CONFIG_TARGET_(DEVICE_)?airoha_an7581_DEVICE_/d; /^(# )?CONFIG_TARGET_DEVICE_PACKAGES_/d; /^(# )?CONFIG_(TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|CCACHE_DIR|PACKAGE_honk|PACKAGE_luci-app-honk|PACKAGE_luci-i18n-honk-[^ =]*|PACKAGE_iwinfo|KERNEL_DEBUG_INFO|KERNEL_DEBUG_INFO_REDUCED|KERNEL_DEBUG_INFO_BTF|KERNEL_DEBUG_INFO_BTF_MODULES|KERNEL_MODULE_ALLOW_BTF_MISMATCH|KERNEL_KPROBES|KERNEL_BPF_EVENTS)(=| is not set)/d' > .config
 printf '%s\n' \
