@@ -1,9 +1,9 @@
 #!/bin/sh
 
-# 1. 基础网络调优与网桥 IGMP Snooping 启用（避免 IPTV 与 mDNS 组播向 Wi-Fi 空口广播泛洪）
+# 1. 基础网络调优与禁用 br-lan IGMP Snooping（IPTV 已隔离在 br-iptv，防止 mDNS/HomeKit/NDP 组播被 260s 老化剪枝）
 uci -q batch <<'UCIEOF'
 set network.globals.packet_steering='0'
-set network.@device[0].igmp_snooping='1'
+set network.@device[0].igmp_snooping='0'
 set network.wan.sourcefilter='0'
 commit network
 UCIEOF
@@ -38,17 +38,22 @@ if ! uci -q get firewall.@zone[1].network | grep -qw 'wan_6'; then
 fi
 uci -q commit firewall
 
-# 1.2 预置 LuCI 默认主题为 Vantage 主题并提升 uhttpd 并发处理能力至 16
+# 1.2 预置 LuCI 默认主题为 Vantage 主题、提升 uhttpd 并发，并按需启用 HTTPS 监听（保持非强制跳转以兼容自定义 HTTP 端口）
 uci -q batch <<'UCIEOF'
 set luci.themes.Vantage='/luci-static/vantage'
 set luci.main.mediaurlbase='/luci-static/vantage'
 commit luci
 set uhttpd.main.max_requests='16'
-commit uhttpd
+set uhttpd.main.redirect_https='0'
 UCIEOF
+if [ -f /lib/libustream-ssl.so ] && { [ -x /usr/sbin/px5g ] || [ -x /usr/bin/openssl ] || { [ -s /etc/uhttpd.crt ] && [ -s /etc/uhttpd.key ]; }; } && [ -z "$(uci -q get uhttpd.main.listen_https)" ]; then
+    uci -q add_list uhttpd.main.listen_https='0.0.0.0:443'
+    uci -q add_list uhttpd.main.listen_https='[::]:443'
+fi
+uci -q commit uhttpd
 chmod -x /usr/libexec/rpcd/luci.airoha_npu.bak 2>/dev/null || true
 
-# 1.2b 无线 802.11k/v 漫游、PMKSA 快速重连与低噪日志预置（纯通用参数）
+# 1.2b 无线 802.11k/v 漫游、PMKSA 快速重连、禁用多播转单播（配合禁用 br-lan snooping）与低噪日志预置
 for iface in default_radio0 default_radio1; do
     if uci -q get "wireless.$iface" >/dev/null 2>&1; then
         uci -q set "wireless.$iface.ieee80211k=1"
@@ -57,6 +62,7 @@ for iface in default_radio0 default_radio1; do
         uci -q set "wireless.$iface.disassoc_low_ack=1"
         uci -q set "wireless.$iface.auth_cache=1"
         uci -q set "wireless.$iface.ieee80211w=1"
+        uci -q set "wireless.$iface.multicast_to_unicast=0"
         uci -q set "wireless.$iface.log_level=3"
     fi
 done
@@ -156,10 +162,11 @@ fi
 
 # 4. 代理与网络配置目录预置、赋予统一调优与门控脚本权限并清理旧冲突脚本残留
 mkdir -p /etc/honk
-rm -f /etc/hotplug.d/net/99-wifi-affinity /usr/sbin/pin-wifi-cpus.sh /etc/hotplug.d/net/98-pppoe-rps /etc/hotplug.d/net/99-multicast /etc/sysctl.d/98-bt-conntrack.conf /etc/sysctl.d/99-bt-ppe-tuning.conf /etc/sysctl.d/99-custom-net-optimization.conf /etc/sysctl.d/99-memory-optimized.conf /etc/sysctl.d/30-network-buffers.conf /etc/sysctl.d/20-airoha-memory.conf 2>/dev/null || true
-chmod +x /usr/libexec/mt7916-cpu-affinity.sh /etc/init.d/mt7916_affinity /etc/hotplug.d/net/99-mt7916-cpu-affinity /usr/libexec/ponwrt-net-tuning.sh /usr/libexec/honk-ppe-gate.sh /etc/hotplug.d/net/98-ponwrt-net /etc/hotplug.d/iface/98-ponwrt-tuning 2>/dev/null || true
-/etc/init.d/mt7916_affinity enable 2>/dev/null || true
-chmod +x /etc/hotplug.d/net/50-fw4-bridge-reload 2>/dev/null || true
+rm -f /etc/hotplug.d/net/99-wifi-affinity /usr/sbin/pin-wifi-cpus.sh /etc/hotplug.d/net/98-pppoe-rps /etc/hotplug.d/net/99-multicast /etc/sysctl.d/98-bt-conntrack.conf /etc/sysctl.d/99-bt-ppe-tuning.conf /etc/sysctl.d/99-custom-net-optimization.conf /etc/sysctl.d/99-memory-optimized.conf /etc/sysctl.d/30-network-buffers.conf /etc/sysctl.d/20-airoha-memory.conf /etc/init.d/mt7916_affinity /etc/rc.d/S99mt7916_affinity /etc/hotplug.d/net/50-fw4-bridge-reload 2>/dev/null || true
+if [ -f /etc/crontabs/root ] && grep -q "npu-p7-watchdog.sh" /etc/crontabs/root 2>/dev/null; then
+    sed -i '/npu-p7-watchdog\.sh/d' /etc/crontabs/root 2>/dev/null || true
+fi
+chmod +x /usr/libexec/mt7916-cpu-affinity.sh /etc/hotplug.d/net/99-mt7916-cpu-affinity /usr/libexec/ponwrt-net-tuning.sh /usr/libexec/honk-ppe-gate.sh /etc/hotplug.d/net/98-ponwrt-net /etc/hotplug.d/iface/98-ponwrt-tuning 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/90-ipv6-fix 2>/dev/null || true
 chmod +x /etc/hotplug.d/iface/95-iptv-m3u-ip 2>/dev/null || true
 
@@ -262,6 +269,19 @@ set firewall.ntp_redirect.src_dport='123'
 set firewall.ntp_redirect.target='DNAT'
 commit firewall
 UCIEOF
+fi
+
+# 14. 通告 LAN IPv6 RA Path MTU=1492（匹配 PPPoE 1492，消除 IPv6 UDP/QUIC 分片或 PTB 黑洞；不影响内网 IPv4 1500 MTU）
+if uci -q get dhcp.lan >/dev/null 2>&1; then
+    uci -q set dhcp.lan.ra_mtu='1492'
+    uci -q commit dhcp
+fi
+
+# 15. 移除 Dropbear 物理网口硬绑定 (-l br-lan)，允许经 Tailscale (tailscale0) 等受信任 VPN 接口直连 SSH（wan 与 iptv 仍由 fw4 默认拒绝）
+if uci -q get dropbear.main.DirectInterface >/dev/null 2>&1; then
+    uci -q delete dropbear.main.DirectInterface
+    uci -q delete dropbear.main._direct
+    uci -q commit dropbear
 fi
 
 exit 0

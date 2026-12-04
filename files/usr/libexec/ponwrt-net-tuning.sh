@@ -1,8 +1,26 @@
 #!/bin/sh
 # PonWrt (Airoha AN7581) 单一网络调优配置源（对齐 Telegram 原版 + Honk/IPTV 兼容）
 
+# 若无线接口未开启 AP 隔离与 M2U，同步关闭网桥端口 m2u 与 hairpin，消除 mDNS/组播双份空口回环
+tune_wlan_brport() {
+    local dev="$1" brif iso_sysfs iso_hostapd
+    brif="/sys/devices/virtual/net/br-lan/brif/$dev"
+    [ -d "$brif" ] || return 0
+    iso_sysfs=$(cat "$brif/isolated" 2>/dev/null || echo 0)
+    [ "$iso_sysfs" = "1" ] && return 0
+    # 若 hostapd 已为该 BSS 开启 ap_isolate / multicast_to_unicast / proxy_arp，保留 hairpin
+    iso_hostapd=$(awk -v bss="$dev" '
+        $0 ~ "^(interface|bss)=" bss "$" { found=1; next }
+        /^(interface|bss)=/ { found=0 }
+        found && /^(ap_isolate|multicast_to_unicast|proxy_arp)=1$/ { print "1"; exit }
+    ' /var/run/hostapd-*.conf 2>/dev/null)
+    [ "$iso_hostapd" = "1" ] && return 0
+    [ -w "$brif/multicast_to_unicast" ] && echo 0 > "$brif/multicast_to_unicast" 2>/dev/null || true
+    [ -w "$brif/hairpin_mode" ] && echo 0 > "$brif/hairpin_mode" 2>/dev/null || true
+}
+
 tune_netdev() {
-    local dev="$1" q eth_port
+    local dev="$1" q eth_port wlan_port
     [ -n "$dev" ] && [ -d "/sys/class/net/$dev" ] || return 0
 
     case "$dev" in
@@ -24,15 +42,23 @@ tune_netdev() {
 
     case "$dev" in
         eth0|pon0|lan1|lan2|lan3|lan4)
+            # 恢复有线端口默认 multicast_router=1，避免配合 br-lan snooping 触发硬件组播异常老化
             [ -w "/sys/devices/virtual/net/br-lan/brif/$dev/multicast_router" ] && \
-                echo 2 > "/sys/devices/virtual/net/br-lan/brif/$dev/multicast_router" 2>/dev/null || true
+                echo 1 > "/sys/devices/virtual/net/br-lan/brif/$dev/multicast_router" 2>/dev/null || true
+            ;;
+        phy*-ap*)
+            tune_wlan_brport "$dev"
             ;;
         br-lan)
+            # 禁用家用内网桥 IGMP/MLD Snooping 与 Querier（IPTV 已独立隔离在 br-iptv），确保 mDNS (224.0.0.251/ff02::fb) 全端口直通
             echo 0x4000 > /sys/devices/virtual/net/br-lan/bridge/group_fwd_mask 2>/dev/null || true
-            echo 1 > /sys/devices/virtual/net/br-lan/bridge/multicast_snooping 2>/dev/null || true
-            echo 1 > /sys/devices/virtual/net/br-lan/bridge/multicast_querier 2>/dev/null || true
+            echo 0 > /sys/devices/virtual/net/br-lan/bridge/multicast_snooping 2>/dev/null || true
+            echo 0 > /sys/devices/virtual/net/br-lan/bridge/multicast_querier 2>/dev/null || true
             for eth_port in /sys/devices/virtual/net/br-lan/brif/lan* /sys/devices/virtual/net/br-lan/brif/eth*; do
-                [ -w "$eth_port/multicast_router" ] && echo 2 > "$eth_port/multicast_router" 2>/dev/null || true
+                [ -w "$eth_port/multicast_router" ] && echo 1 > "$eth_port/multicast_router" 2>/dev/null || true
+            done
+            for wlan_port in /sys/devices/virtual/net/br-lan/brif/phy*-ap*; do
+                [ -d "$wlan_port" ] && tune_wlan_brport "$(basename "$wlan_port")"
             done
             ;;
         tailscale0)
@@ -89,9 +115,21 @@ done
 for p in $(pgrep airoha-pond 2>/dev/null); do
     echo -1000 > "/proc/$p/oom_score_adj" 2>/dev/null || true
 done
+# 先确保 cgroup v2 memory 控制器已沿 services 层级逐级激活（避免 S95done 早于 S99honk 执行时写 memory.* 报错）
+if grep -qsw memory /sys/fs/cgroup/cgroup.controllers 2>/dev/null; then
+    mkdir -p /sys/fs/cgroup/services/tailscale
+    for cg in /sys/fs/cgroup /sys/fs/cgroup/services /sys/fs/cgroup/services/tailscale; do
+        echo +memory > "$cg/cgroup.subtree_control" 2>/dev/null || true
+    done
+fi
+# 对 tailscale 仅施加软内存高水位 (40MiB) 并取消激进硬杀限制，兼顾低占用与远程接入稳定性
 if [ -d /sys/fs/cgroup/services/tailscale ]; then
-    echo 67108864 > /sys/fs/cgroup/services/tailscale/memory.high 2>/dev/null || true
-    echo 100663296 > /sys/fs/cgroup/services/tailscale/memory.max 2>/dev/null || true
+    echo 41943040 > /sys/fs/cgroup/services/tailscale/memory.high 2>/dev/null || true
+    echo max > /sys/fs/cgroup/services/tailscale/memory.max 2>/dev/null || true
+    if [ -d /sys/fs/cgroup/services/tailscale/instance1 ]; then
+        echo 41943040 > /sys/fs/cgroup/services/tailscale/instance1/memory.high 2>/dev/null || true
+        echo max > /sys/fs/cgroup/services/tailscale/instance1/memory.max 2>/dev/null || true
+    fi
 fi
 if [ -d /sys/fs/cgroup/services/honk ]; then
     echo 134217728 > /sys/fs/cgroup/services/honk/memory.high 2>/dev/null || true
