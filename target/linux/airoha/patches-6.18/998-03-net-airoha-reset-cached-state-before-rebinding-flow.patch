@@ -23,13 +23,13 @@ conntrack entry restored both PPE directions within 3.4 seconds.
 			    !airoha_ppe_foe_compare_entry(e, hwe))
 				continue;
  
-+		e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
-+		e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
++			e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
++			e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
 +					 AIROHA_FOE_STATE_BIND);
-+		if (airoha_ppe_foe_commit_entry(ppe, &e->data, hash, rx_wlan) &&
-+		    e->vxlan_slot) {
-+			airoha_vxlan_bind_failed(ppe);
-+			goto unlock;
-+		}
- 		commit_done = true;
- 		e->hash = hash;
++			if (airoha_ppe_foe_commit_entry(ppe, &e->data, hash, rx_wlan) &&
++			    e->vxlan_slot) {
++				airoha_vxlan_bind_failed(ppe);
++				goto unlock;
++			}
+ 			commit_done = true;
+ 			e->hash = hash;
