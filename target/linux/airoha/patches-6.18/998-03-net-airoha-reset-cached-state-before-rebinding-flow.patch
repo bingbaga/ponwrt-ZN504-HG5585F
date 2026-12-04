@@ -1,17 +1,18 @@
-From: Enceka <noreply@ponwrt.local>
-Subject: [PATCH] net: airoha: restore cached PPE flow BIND state
+From: PonWrt Maintainers <noreply@ponwrt.local>
+Subject: [PATCH] net: airoha: restore cached PPE flow BIND state in VXLAN context
 
-Restore BIND after the current VXLAN-aware flow match and before the
-existing PPE commit path. This is the rebased form of the upstream
-wifi/offload-fixes correction for the private VXLAN flow context.
+Rebase the wifi/offload-fixes cached-flow correction onto the current
+VXLAN-aware PPE commit path. Restore BIND before the existing commit call.
 
 --- a/drivers/net/ethernet/airoha/airoha_ppe.c
 +++ b/drivers/net/ethernet/airoha/airoha_ppe.c
-@@ -1243,4 +1243,7 @@
- 		if (e->vxlan_stale || !airoha_vxlan_rx_match(ppe, e, skb, rx_wlan) ||
+@@ -1244,6 +1244,9 @@
  		    !airoha_ppe_foe_compare_entry(e, hwe))
  			continue;
  
 +		e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
 +		e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
 +				 AIROHA_FOE_STATE_BIND);
+ 		if (airoha_ppe_foe_commit_entry(ppe, &e->data, hash, rx_wlan) &&
+ 		    e->vxlan_slot) {
+ 			airoha_vxlan_bind_failed(ppe);
