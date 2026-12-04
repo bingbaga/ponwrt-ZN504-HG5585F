@@ -5,12 +5,7 @@ Restore BIND after matching an installed software flow whose cached IB1 state wa
 
 --- a/drivers/net/ethernet/airoha/airoha_ppe.c
 +++ b/drivers/net/ethernet/airoha/airoha_ppe.c
-@@ -1238,17 +1238,20 @@
- 					airoha_ppe_foe_remove_flow(ppe, e);
- 				}
- 				continue;
- 			}
- 
+@@ -1243,6 +1243,9 @@
  			if (e->vxlan_stale || !airoha_vxlan_rx_match(ppe, e, skb, rx_wlan) ||
  			    !airoha_ppe_foe_compare_entry(e, hwe))
  				continue;
@@ -18,10 +13,3 @@ Restore BIND after matching an installed software flow whose cached IB1 state wa
 +			e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
 +			e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
 +					 AIROHA_FOE_STATE_BIND);
- 			if (airoha_ppe_foe_commit_entry(ppe, &e->data, hash, rx_wlan) &&
- 			    e->vxlan_slot) {
- 				airoha_vxlan_bind_failed(ppe);
- 				goto unlock;
- 			}
- 			commit_done = true;
- 			e->hash = hash;
