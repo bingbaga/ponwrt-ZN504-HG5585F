@@ -38,10 +38,10 @@ if ! uci -q get firewall.@zone[1].network | grep -qw 'wan_6'; then
 fi
 uci -q commit firewall
 
-# 1.2 预置 LuCI 默认主题为 Vantage 主题、提升 uhttpd 并发，并按需启用 HTTPS 监听（保持非强制跳转以兼容自定义 HTTP 端口）
+# 1.2 预置 LuCI 默认主题为 Argon、提升 uhttpd 并发，并按需启用 HTTPS 监听（保持非强制跳转以兼容自定义 HTTP 端口）
 uci -q batch <<'UCIEOF'
-set luci.themes.Vantage='/luci-static/vantage'
-set luci.main.mediaurlbase='/luci-static/vantage'
+set luci.themes.Argon='/luci-static/argon'
+set luci.main.mediaurlbase='/luci-static/argon'
 commit luci
 set uhttpd.main.max_requests='16'
 set uhttpd.main.redirect_https='0'

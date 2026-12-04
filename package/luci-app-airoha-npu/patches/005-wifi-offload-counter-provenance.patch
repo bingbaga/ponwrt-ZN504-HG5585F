@@ -1,0 +1,105 @@
+diff --git a/htdocs/luci-static/resources/view/airoha_npu/status.js b/htdocs/luci-static/resources/view/airoha_npu/status.js
+index 64a9e98..07ab2f3 100644
+--- a/htdocs/luci-static/resources/view/airoha_npu/status.js
++++ b/htdocs/luci-static/resources/view/airoha_npu/status.js
+@@ -216,16 +216,17 @@ function renderWifiOffload(st) {
+ 	function row(label,value,title) { return E('tr',{},[E('td',{'title':title||label},label),E('td',{},value)]); }
+ 	function badge(ok,text) { return E('span',{'class':'wifi-badge'+(ok?'':' waiting')},text); }
+ 	function gate(k) { return w[k]==null ? 'N/A' : badge(Number(w[k])>0,Number(w[k])>0?'已就绪':'未就绪'); }
+-	var labels = {submitted:'提交 PPE',forwarded:'NPU 转发',host_rx:'返回主机',ppe_misses:'PPE 未命中',original_fallback:'软件回退',tx_done:'TX 完成',backpressure:'背压事件',tx_dest_full:'TX 目的队列满'};
++	var labels = {submitted:'PPE 提交',ppe_release_only:'PPE 完成 / 仅释放',ppe_misses:'PPE 未命中',ppe_host_delivered:'PPE 未命中后主机接收',original_fallback:'准入前 / 原始回退',host_rx:'主机 RX 总入队',forwarded:'通用包队列转发',tx_done:'TX 完成',backpressure:'背压事件',tx_dest_full:'TX 目的队列满'};
++	var titles = {submitted:'成功发布到 PPE TDMA 入口的次数',ppe_release_only:'PPE 返回 RELEASE_ONLY；可能包含硬件丢弃，不等于转发成功',ppe_misses:'PPE 返回非 RELEASE_ONLY 且数据面成功交回主机',ppe_host_delivered:'数据面 host() 成功写入主机 RX ring 的帧数，通常接近 PPE misses',original_fallback:'Eagle data_receive 未就绪或拒绝时发生在 PPE 提交前的原始回退',host_rx:'MT7996 host RX ring 总入队尝试，包含原始回退、准入前回退和 PPE miss',forwarded:'通用 MT7996 包队列转发计数，MT7916 PPE 直通路径不据此判定' };
+ 	function bandTable(keys,rates) {
+ 		return E('table',{'class':'table wifi-table'},[
+ 			E('colgroup',{},[E('col',{'style':'width:40%'}),E('col',{'style':'width:30%'}),E('col',{'style':'width:30%'})]),
+ 			E('thead',{},[E('tr',{},[E('th',{},rates?'速率 · 包/秒':'累计计数'),E('th',{},'2.4 GHz'),E('th',{},'5 GHz')])]),
+-			E('tbody',{},keys.map(function(k) { return E('tr',{},[E('td',{'title':k},labels[k]),E('td',{'title':number(b0[k])},rates?rate('band0',k).replace(' pkt/s',''):number(b0[k])),E('td',{'title':number(b1[k])},rates?rate('band1',k).replace(' pkt/s',''):number(b1[k]))]); }))
++			E('tbody',{},keys.map(function(k) { return E('tr',{},[E('td',{'title':titles[k]||k},labels[k]),E('td',{'title':number(b0[k])},rates?rate('band0',k).replace(' pkt/s',''):number(b0[k])),E('td',{'title':number(b1[k])},rates?rate('band1',k).replace(' pkt/s',''):number(b1[k]))]); }))
+ 		]);
+ 	}
+-	var rateTable = bandTable(['submitted','forwarded','host_rx','tx_done'],true);
+-	var counterTable = bandTable(['submitted','forwarded','host_rx','ppe_misses','original_fallback','tx_done','backpressure','tx_dest_full'],false);
++	var rateTable = bandTable(['submitted','ppe_release_only','ppe_misses','ppe_host_delivered'],true);
++	var counterTable = bandTable(['submitted','ppe_release_only','ppe_misses','ppe_host_delivered','original_fallback','host_rx','forwarded','tx_done','backpressure','tx_dest_full'],false);
+ 	wifiOffloadPrevious = {time:now,data:w};
+ 	return E('div', {'id':'wifi-offload-container','class':'cbi-section'}, [
+ 		E('h3',{},'WiFi Offload'),
+@@ -244,7 +245,11 @@ function renderWifiOffload(st) {
+ 		E('div',{'class':'wifi-columns'},[
+ 			E('div',{},[E('h4',{},'实时速率'),rateTable]),
+ 			E('div',{},[E('h4',{},'双频累计统计'),counterTable])
+-		])
++		]),
++		E('div',{'class':'soc-muted','style':'margin-top:4px'},
++			'PPE 未命中与准入前 / 原始回退是不同阶段；主机 RX 总入队还包含其它主机路径，不能直接当作 PPE 回退。'),
++		E('div',{'class':'soc-muted','style':'margin-top:4px'},
++			'稳定业务流上可用 release_only + ppe_misses 对照 submitted；release_only 可能包含硬件丢弃，不能替代实际转发验收。')
+ 	]);
+ }
+ function calcTotalMem(regions) {
+diff --git a/root/usr/libexec/rpcd/luci.airoha_npu b/root/usr/libexec/rpcd/luci.airoha_npu
+index 8c0e1a7..367f7e1 100755
+--- a/root/usr/libexec/rpcd/luci.airoha_npu
++++ b/root/usr/libexec/rpcd/luci.airoha_npu
+@@ -16,24 +16,30 @@ get_wifi_offload() {
+ 	printf 'DATAPLANE\n%s\nCOUNTER\n%s\nCONFIG\n%s\n' "$dp" "$cnt" "$cfg" | awk '
+ 	function value(s,k) { return ((s SUBSEP k) in v) ? v[s,k] : "null" }
+ 	function field(s,k) { printf "\"%s\":%s", k,value(s,k) }
++	function field_alias(s,k,out) { printf "\"%s\":%s", out,value(s,k) }
+ 	/^(DATAPLANE|COUNTER|CONFIG)$/ { section=$0; next }
+-	section=="CONFIG" && $1=="npu_attached:" && $2~/^[01]$/ { v["total","npu_attached"]=$2 }
++	section=="CONFIG" && $1=="npu_attached:" && $2~/^[01]$/ { v["dp_total","npu_attached"]=$2 }
+ 	section=="DATAPLANE" || section=="COUNTER" {
+-		scope="total"
+-		if ($1~/^band[01]/) scope=substr($1,1,5)
++		scope=section=="DATAPLANE" ? "dp_total" : "cnt_total"
++		if ($1~/^band[01]/) scope=(section=="DATAPLANE" ? "dp_" : "cnt_") substr($1,1,5)
+ 		else if ($1~/^tdma_queue[01]:/) scope=substr($1,1,11)
+-		else if ($1!~/^ready=/) next
++		else if (section=="DATAPLANE" && $1!~/^ready=/) next
++		else if (section=="COUNTER") next
+ 		for(i=1;i<=NF;i++) {
+ 			split($i,a,"=")
+ 			if(a[2]~/^[0-9]+$/) v[scope,a[1]]=a[2]
+ 		}
+ 	}
+ 	END {
+-		split("ready ppe_initialized npu_attached authorized submitted host_rx ppe_misses original_fallback",keys," ")
+-		printf "{\"available\":%s",value("total","ready")!="null"?"true":"false"
+-		for(i=1;i<=8;i++) { printf ","; field("total",keys[i]) }
+-		printf ","; field("total","inflight")
+-		printf ",\"resources\":{"; field("band0","token_active"); printf ","; field("band0","packet_id_active"); printf "}"
++		split("ready ppe_initialized npu_attached authorized submitted release_only ppe_misses host_delivered original_fallback",keys," ")
++		printf "{\"available\":%s",value("dp_total","ready")!="null"?"true":"false"
++		for(i=1;i<=6;i++) { printf ","; field("dp_total",keys[i]) }
++		printf ",\"ppe_release_only\":" value("dp_total","release_only")
++		printf ","; field("dp_total","ppe_misses")
++		printf ",\"ppe_host_delivered\":" value("dp_total","host_delivered")
++		printf ","; field("dp_total","original_fallback")
++		printf ","; field("dp_total","inflight")
++		printf ",\"resources\":{"; field("cnt_band0","token_active"); printf ","; field("cnt_band0","packet_id_active"); printf "}"
+ 		for(q=0;q<2;q++) {
+ 			printf ",\"queue%d\":{",q
+ 			split("enabled producer dma_index descriptor_count full_observations capacity_timeouts published",qk," ")
+@@ -42,8 +48,18 @@ get_wifi_offload() {
+ 		}
+ 		for(b=0;b<2;b++) {
+ 			printf ",\"band%d\":{",b
+-			split("submitted forwarded host_rx ppe_misses original_fallback tx_done token_active backpressure tx_dest_full",bk," ")
+-			for(j=1;j<=9;j++) { if(j>1) printf ","; field("band" b,bk[j]) }
++			field("dp_band" b,"submitted"); printf ","
++			field_alias("dp_band" b,"release_only","ppe_release_only"); printf ","
++			field("dp_band" b,"ppe_misses"); printf ","
++			field_alias("dp_band" b,"host_delivered","ppe_host_delivered"); printf ","
++			field("dp_band" b,"original_fallback"); printf ","
++			field_alias("cnt_band" b,"host_rx","host_rx"); printf ","
++			field_alias("cnt_band" b,"host_rx","host_queue_attempts"); printf ","
++			field("cnt_band" b,"forwarded"); printf ","
++			field("cnt_band" b,"tx_done"); printf ","
++			field("cnt_band" b,"token_active"); printf ","
++			field("cnt_band" b,"backpressure"); printf ","
++			field("cnt_band" b,"tx_dest_full")
+ 			printf "}"
+ 		}
+ 		printf "}"
+

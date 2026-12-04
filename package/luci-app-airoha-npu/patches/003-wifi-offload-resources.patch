@@ -1,0 +1,92 @@
+diff --git a/htdocs/luci-static/resources/view/airoha_npu/status.js b/htdocs/luci-static/resources/view/airoha_npu/status.js
+index 4dfe19b..08b8bf3 100644
+--- a/htdocs/luci-static/resources/view/airoha_npu/status.js
++++ b/htdocs/luci-static/resources/view/airoha_npu/status.js
+@@ -160,19 +160,53 @@ function fmtK(n) {
+ 	if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
+ 	return n.toString();
+ }
++var wifiOffloadPrevious = null;
++function wifiQueueUsage(q) {
++	if (!q || q.enabled !== 1 || !Number.isInteger(q.descriptor_count) || q.descriptor_count < 2 ||
++		!Number.isInteger(q.producer) || !Number.isInteger(q.dma_index) ||
++		q.producer < 0 || q.dma_index < 0 || q.producer >= q.descriptor_count || q.dma_index >= q.descriptor_count) return null;
++	return { used: (q.producer - q.dma_index + q.descriptor_count) % q.descriptor_count, capacity: q.descriptor_count - 1 };
++}
+ function renderWifiOffload(st) {
+ 	var w = st.wifi_offload || {}, b0 = w.band0 || {}, b1 = w.band1 || {};
+ 	function number(v) { return v == null ? 'N/A' : String(v); }
++	var now = Date.now(), previous = wifiOffloadPrevious;
++	function rate(b,k) {
++		var old = previous && previous.data[b] && previous.data[b][k], current = w[b] && w[b][k];
++		if (old == null || current == null || current < old || now <= previous.time) return 'N/A';
++		return ((current-old)*1000/(now-previous.time)).toFixed(0)+' pkt/s';
++	}
++	var resources = w.resources || {};
++	var queues = ['queue0','queue1'].map(function(k) {
++		var q = w[k] || {}, usage = wifiQueueUsage(q);
++		return E('div',{'style':'min-width:0'},[
++			E('strong',{},'PPE TDMA '+k),
++			E('div',{},q.enabled === 0 ? 'Disabled' : usage ? usage.used+' / '+usage.capacity+' ('+(usage.used*100/usage.capacity).toFixed(1)+'%)' : 'N/A'),
++			usage ? E('progress',{'max':usage.capacity,'value':usage.used,'style':'width:100%;height:14px','aria-label':'PPE TDMA '+k+' occupancy'}) : null,
++			E('div',{},'Full: '+number(q.full_observations)+' | Timeouts: '+number(q.capacity_timeouts))
++		]);
++	});
+ 	var gates = ['ready','ppe_initialized','npu_attached','authorized'];
+ 	var active = w.available === true && gates.every(function(k) { return Number(w[k]) > 0; });
+-	var rows = ['submitted','forwarded','host_rx','ppe_misses','original_fallback','tx_done','token_active'].map(function(k) {
++	var rows = ['submitted','forwarded','host_rx','ppe_misses','original_fallback','tx_done','backpressure','tx_dest_full'].map(function(k) {
+ 		return E('tr', {'class':'tr'}, [E('td',{'class':'td'},k), E('td',{'class':'td'},number(b0[k])), E('td',{'class':'td'},number(b1[k]))]);
+ 	});
++	['submitted','forwarded','host_rx','tx_done'].forEach(function(k) {
++		rows.push(E('tr',{'class':'tr'},[E('td',{'class':'td'},k+' / s'),E('td',{'class':'td'},rate('band0',k)),E('td',{'class':'td'},rate('band1',k))]));
++	});
++	wifiOffloadPrevious = {time:now,data:w};
+ 	return E('div', {'id':'wifi-offload-container','class':'cbi-section'}, [
+ 		E('h3',{},'WiFi Offload'),
+ 		E('div',{'style':'display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px'},[
+ 			E('span',{'class':active?'label-success':'label-warning'},!w.available?'Unavailable':active?'Prepared':'Not Ready')
+ 		].concat(gates.map(function(k) { return E('span',{},k+': '+number(w[k])); }))),
++		E('div',{'style':'display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px'},[
++			E('span',{},'Shared tokens: '+number(resources.token_active)),
++			E('span',{},'Shared packet IDs: '+number(resources.packet_id_active)),
++			E('span',{},'PPE in-flight: '+number(w.inflight)),
++			E('span',{},'NPU core utilization: N/A')
++		]),
++		E('div',{'style':'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-bottom:12px'},queues),
+ 		E('div',{'style':'overflow-x:auto'},[E('table',{'class':'table'},[
+ 			E('tr',{'class':'tr'},[E('th',{'class':'th'},'Counter'),E('th',{'class':'th'},'band0 / 2.4 GHz'),E('th',{'class':'th'},'band1 / 5 GHz')])
+ 		].concat(rows))])
+diff --git a/root/usr/libexec/rpcd/luci.airoha_npu b/root/usr/libexec/rpcd/luci.airoha_npu
+index cf49bf8..8c0e1a7 100755
+--- a/root/usr/libexec/rpcd/luci.airoha_npu
++++ b/root/usr/libexec/rpcd/luci.airoha_npu
+@@ -21,6 +21,7 @@ get_wifi_offload() {
+ 	section=="DATAPLANE" || section=="COUNTER" {
+ 		scope="total"
+ 		if ($1~/^band[01]/) scope=substr($1,1,5)
++		else if ($1~/^tdma_queue[01]:/) scope=substr($1,1,11)
+ 		else if ($1!~/^ready=/) next
+ 		for(i=1;i<=NF;i++) {
+ 			split($i,a,"=")
+@@ -31,10 +32,18 @@ get_wifi_offload() {
+ 		split("ready ppe_initialized npu_attached authorized submitted host_rx ppe_misses original_fallback",keys," ")
+ 		printf "{\"available\":%s",value("total","ready")!="null"?"true":"false"
+ 		for(i=1;i<=8;i++) { printf ","; field("total",keys[i]) }
++		printf ","; field("total","inflight")
++		printf ",\"resources\":{"; field("band0","token_active"); printf ","; field("band0","packet_id_active"); printf "}"
++		for(q=0;q<2;q++) {
++			printf ",\"queue%d\":{",q
++			split("enabled producer dma_index descriptor_count full_observations capacity_timeouts published",qk," ")
++			for(j=1;j<=7;j++) { if(j>1) printf ","; field("tdma_queue" q,qk[j]) }
++			printf "}"
++		}
+ 		for(b=0;b<2;b++) {
+ 			printf ",\"band%d\":{",b
+-			split("submitted forwarded host_rx ppe_misses original_fallback tx_done token_active",bk," ")
+-			for(j=1;j<=7;j++) { if(j>1) printf ","; field("band" b,bk[j]) }
++			split("submitted forwarded host_rx ppe_misses original_fallback tx_done token_active backpressure tx_dest_full",bk," ")
++			for(j=1;j<=9;j++) { if(j>1) printf ","; field("band" b,bk[j]) }
+ 			printf "}"
+ 		}
+ 		printf "}"

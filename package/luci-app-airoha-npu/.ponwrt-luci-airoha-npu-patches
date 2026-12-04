@@ -1,0 +1,4 @@
+# schema=6
+# patch_set=001-008+010
+cd8a73d811feace97ae9639356eafa3fcf1a16d6832d963df8f502ffde23082a  htdocs/luci-static/resources/view/airoha_npu/status.js
+d37246cfa1e6f117aecc128add13629f82c7272fb77a0a3932635f29a4e9f85d  root/usr/libexec/rpcd/luci.airoha_npu

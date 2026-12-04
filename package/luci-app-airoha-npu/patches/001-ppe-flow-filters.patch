@@ -1,0 +1,167 @@
+diff --git a/htdocs/luci-static/resources/view/airoha_npu/status.js b/htdocs/luci-static/resources/view/airoha_npu/status.js
+index 17fb4b9..c99b524 100644
+--- a/htdocs/luci-static/resources/view/airoha_npu/status.js
++++ b/htdocs/luci-static/resources/view/airoha_npu/status.js
+@@ -380,8 +380,93 @@ function renderOcControls() {
+ }
+
+ /* ── PPE Table ── */
+-function renderPpeRows(entries) {
+-	return entries.slice(0,100).map(function(e) {
++var ppeFilterState = { type: 'all', state: 'all', src: '', dst: '', page: 0 };
++var ppeEntriesCache = [];
++var PPE_PAGE_SIZE = 100;
++
++function normalizePpeEntry(e) {
++	return {
++		index: e.index || '',
++		state: String(e.state || '').toUpperCase(),
++		type: String(e.type || '').toUpperCase(),
++		orig: String(e.orig || ''),
++		new_flow: String(e.new_flow || ''),
++		eth: e.eth || ''
++	};
++}
++
++function ppeEndpoint(flow, field) {
++	var labeled = new RegExp('\\b' + field + '(?:ip)?[=:]([^\\s,]+)', 'i').exec(flow || '');
++	if (labeled) return labeled[1];
++	var parts = String(flow || '').split(/\s*->\s*/);
++	if (parts.length !== 2) return '';
++	return field === 'src' ? parts[0] : parts[1];
++}
++
++function ppeFieldMatches(entry, field, query) {
++	if (!query) return true;
++	var q = String(query).trim().toLowerCase();
++	if (!q) return true;
++	return ppeEndpoint(entry.orig, field).toLowerCase().indexOf(q) >= 0;
++}
++
++function filterPpeEntries(entries, filters) {
++	filters = filters || ppeFilterState;
++	return (entries || []).map(normalizePpeEntry).filter(function(e) {
++		var baseType = e.type.split(/\s+/)[0];
++		return (filters.type === 'all' || baseType === filters.type.toUpperCase()) &&
++			(filters.state === 'all' || e.state === filters.state.toUpperCase()) &&
++			ppeFieldMatches(e, 'src', filters.src) && ppeFieldMatches(e, 'dst', filters.dst);
++	});
++}
++
++function ppeFilterControls() {
++	function select(id, values, current, label) {
++		return E('label', { 'class': 'soc-muted', 'style': 'display:flex;align-items:center;gap:5px' }, [
++			E('span', {}, label),
++			E('select', { 'id': id, 'class': 'cbi-input-select', 'change': function(ev) {
++				ppeFilterState[id === 'ppe-filter-type' ? 'type' : 'state'] = ev.target.value;
++				ppeFilterState.page = 0;
++				refreshPpeTable(ppeEntriesCache);
++			}}, values.map(function(v) { return E('option', { 'value': v, 'selected': v === current ? '' : null }, v === 'all' ? _('All') : v); }))
++		]);
++	}
++	function input(id, key, placeholder) {
++		return E('input', { 'id': id, 'class': 'cbi-input-text', 'type': 'search', 'placeholder': placeholder,
++			'aria-label': placeholder, 'style': 'width:240px;max-width:100%;min-width:0',
++			'value': ppeFilterState[key], 'input': function(ev) {
++				ppeFilterState[key] = ev.target.value;
++				ppeFilterState.page = 0;
++				refreshPpeTable(ppeEntriesCache);
++			}
++		});
++	}
++	return E('div', { 'id': 'ppe-filter-controls', 'style': 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px' }, [
++		select('ppe-filter-type', ['all', 'IPv4', 'IPv6'], ppeFilterState.type, _('Type')),
++		select('ppe-filter-state', ['all', 'BND', 'UNB'], ppeFilterState.state, _('State')),
++		input('ppe-filter-src', 'src', _('Source')),
++		input('ppe-filter-dst', 'dst', _('Destination')),
++		E('button', { 'class': 'cbi-button', 'click': function() {
++			ppeFilterState.type = 'all'; ppeFilterState.state = 'all'; ppeFilterState.src = ''; ppeFilterState.dst = ''; ppeFilterState.page = 0;
++			['ppe-filter-type', 'ppe-filter-state'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = 'all'; });
++			['ppe-filter-src', 'ppe-filter-dst'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = ''; });
++			refreshPpeTable(ppeEntriesCache);
++		}}, _('Clear')),
++		E('button', { 'id': 'ppe-prev', 'type': 'button', 'class': 'cbi-button', 'title': _('Previous page'), 'aria-label': _('Previous page'), 'click': function() {
++			ppeFilterState.page = Math.max(0, ppeFilterState.page - 1); refreshPpeTable(ppeEntriesCache);
++		}}, '\u2190'),
++		E('button', { 'id': 'ppe-next', 'type': 'button', 'class': 'cbi-button', 'title': _('Next page'), 'aria-label': _('Next page'), 'click': function() {
++			ppeFilterState.page++; refreshPpeTable(ppeEntriesCache);
++		}}, '\u2192'),
++		E('span', { 'id': 'ppe-filter-count', 'class': 'soc-muted', 'aria-live': 'polite' })
++	]);
++}
++
++function renderPpeRows(entries, filters) {
++	var filtered = filterPpeEntries(entries, filters);
++	var start = (filters.page || 0) * PPE_PAGE_SIZE;
++	if (!filtered.length) return [E('tr', {}, [E('td', { 'colspan': '6', 'class': 'td' }, _('No matching entries'))])];
++	return filtered.slice(start, start + PPE_PAGE_SIZE).map(function(e) {
+ 		var eth = e.eth||''; if(eth==='00:00:00:00:00:00->00:00:00:00:00:00') eth='-';
+ 		return E('tr',{'class':'tr'},[
+ 			E('td',{'class':'td'},e.index), E('td',{'class':'td'},E('span',{'class':e.state==='BND'?'label-success':''},e.state)),
+@@ -390,6 +475,23 @@ function renderPpeRows(entries) {
+ 	});
+ }
+
++function refreshPpeTable(entries) {
++	ppeEntriesCache = entries || [];
++	var filtered = filterPpeEntries(ppeEntriesCache, ppeFilterState);
++	var pages = Math.max(1, Math.ceil(filtered.length / PPE_PAGE_SIZE));
++	ppeFilterState.page = Math.min(ppeFilterState.page, pages - 1);
++	var table = document.getElementById('ppe-entries-table');
++	if (table) {
++		while (table.rows.length > 1) table.deleteRow(1);
++		renderPpeRows(ppeEntriesCache, ppeFilterState).forEach(function(row) { table.appendChild(row); });
++	}
++	var count = document.getElementById('ppe-filter-count');
++	if (count) count.textContent = filtered.length + '/' + ppeEntriesCache.length + ' ' + _('matches') + ' | ' + (ppeFilterState.page + 1) + '/' + pages;
++	var prev = document.getElementById('ppe-prev'), next = document.getElementById('ppe-next');
++	if (prev) prev.disabled = ppeFilterState.page === 0;
++	if (next) next.disabled = ppeFilterState.page >= pages - 1;
++}
++
+ /* ── Main View ── */
+ return view.extend({
+ 	load: function() {
+@@ -399,6 +501,8 @@ return view.extend({
+ 		injectCSS();
+ 		var st = data[0]||{}, ppe = data[1]||{}, fe = data[2]||{};
+ 		var entries = Array.isArray(ppe.entries) ? ppe.entries : [];
++		ppeEntriesCache = entries;
++		ppeFilterState.page = 0;
+ 		var memR = Array.isArray(st.memory_regions) ? st.memory_regions : [];
+ 		var freqSource = st.cpu_freq_source || 'cpufreq';
+ 		var cpuTemp = st.cpu_temp || 0;
+@@ -438,13 +542,14 @@ return view.extend({
+ 			// PPE Flow Table - with responsive scroll wrapper
+ 			E('div',{'class':'cbi-section'},[
+ 				E('h3',{},_('PPE Flow Offload Entries')),
++				ppeFilterControls(),
+ 				E('div',{'class':'soc-table-wrap'},[
+ 					E('table',{'class':'table','id':'ppe-entries-table'},[
+ 						E('tr',{'class':'tr cbi-section-table-titles'},[
+ 							E('th',{'class':'th'},_('Index')), E('th',{'class':'th'},_('State')), E('th',{'class':'th'},_('Type')),
+ 							E('th',{'class':'th'},_('Original Flow')), E('th',{'class':'th'},_('New Flow')), E('th',{'class':'th'},_('Ethernet'))
+ 						])
+-					].concat(renderPpeRows(entries)))
++					].concat(renderPpeRows(entries, ppeFilterState)))
+ 				])
+ 			])
+ 		]);
+@@ -473,11 +578,15 @@ return view.extend({
+
+ 				var fc=document.getElementById('fe-container'); if(fc){fc.innerHTML='';fc.appendChild(renderFeDiagram(fe, st));}
+
+-				var tb=document.getElementById('ppe-entries-table');
+-				if(tb){while(tb.rows.length>1)tb.deleteRow(1);renderPpeRows(entries).forEach(function(r){tb.appendChild(r);});}
++				refreshPpeTable(entries);
+ 			},this));
+ 		},this), 5);
+
++		// Initialize detached controls without waiting for the first poll.
++		var initialMatches = filterPpeEntries(entries, ppeFilterState).length;
++		view.querySelector('#ppe-filter-count').textContent = initialMatches + '/' + entries.length + ' ' + _('matches') + ' | 1/' + Math.max(1, Math.ceil(initialMatches / PPE_PAGE_SIZE));
++		view.querySelector('#ppe-prev').disabled = true;
++		view.querySelector('#ppe-next').disabled = initialMatches <= PPE_PAGE_SIZE;
+ 		return view;
+ 	},
+ 	handleSaveApply: null, handleSave: null, handleReset: null

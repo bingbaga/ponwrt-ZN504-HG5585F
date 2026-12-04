@@ -1,0 +1,179 @@
+diff --git a/htdocs/luci-static/resources/view/airoha_npu/status.js b/htdocs/luci-static/resources/view/airoha_npu/status.js
+index da2cdab..8436a68 100644
+--- a/htdocs/luci-static/resources/view/airoha_npu/status.js
++++ b/htdocs/luci-static/resources/view/airoha_npu/status.js
+@@ -163,20 +163,23 @@ function injectCSS() {
+ /* ── Helpers ── */
+
+ var psePortMap = [
+-	{ name: 'CDM1', label: 'CPU DMA 1',   color: '#607d8b' },
+-	{ name: 'GDM1', label: 'Switch 1G',   color: '#ff9800' },
+-	{ name: 'GDM2', label: 'PON',         color: '#4caf50' },
+-	{ name: 'GDM3', label: 'GDM3',        color: '#607d8b' },
+-	{ name: 'PPE1', label: 'PPE Eng 1',   color: '#2196f3' },
+-	{ name: 'CDM2', label: 'CPU DMA 2',   color: '#607d8b' },
+-	{ name: 'CDM3', label: 'CPU DMA 3',   color: '#607d8b' },
+-	{ name: 'CDM4', label: 'CPU DMA 4',   color: '#607d8b' },
+-	{ name: 'PPE2', label: 'PPE Eng 2',   color: '#2196f3' },
+-	{ name: 'GDM4', label: 'LAN1 2.5G',   color: '#4caf50' },
+-	{ name: 'CDM5', label: 'CPU DMA 5',   color: '#607d8b' }
++	{ name: 'CDM1', label: 'CPU DMA 1',            color: '#607d8b' },
++	{ name: 'GDM1', label: '内部交换机（LAN2–LAN4）', color: '#ff9800' },
++	{ name: 'GDM2', label: 'PON 上行',              color: '#4caf50' },
++	{ name: 'GDM3', label: '未连接',                color: '#607d8b' },
++	{ name: 'PPE1', label: 'PPE 引擎 1',            color: '#2196f3' },
++	{ name: 'CDM2', label: 'CPU DMA 2',            color: '#607d8b' },
++	{ name: 'CDM3', label: 'CPU DMA 3',            color: '#607d8b' },
++	{ name: 'CDM4', label: 'CPU DMA 4',            color: '#607d8b' },
++	{ name: 'PPE2', label: 'PPE 引擎 2',            color: '#2196f3' },
++	{ name: 'GDM4', label: 'LAN1 2.5G',            color: '#4caf50' },
++	{ name: 'CDM5', label: 'CPU DMA 5',            color: '#607d8b' }
+ ];
+
+ function fmtFreq(khz) { return (!khz || khz === 0) ? 'N/A' : (khz / 1000).toFixed(0) + ' MHz'; }
++function npuDriverStatus(loaded) { return loaded ? '已绑定' : '未绑定'; }
++function npuCoreCount(count) { return (count||0) + ' 核'; }
++function npuRegionCount(count) { return (count||0) + ' 个区域'; }
+ function fmtK(n) {
+ 	if (!n || n === 0) return '0';
+ 	if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
+@@ -266,7 +269,10 @@ function calcTotalMem(regions) {
+ /* ── Frame Engine Diagram (NPU, PPE, and Ethernet offload) ── */
+ function renderFeDiagram(fe, st) {
+ 	st = st || {};
+-	if (!fe || fe.error) return E('div', { 'class': 'soc-muted' }, _('devmem not available on this build'));
++	if (!fe || fe.error) {
++		var detail = fe && fe.error ? '：'+fe.error : '';
++		return E('div', { 'class': 'soc-muted' }, 'Frame Engine 数据不可用'+detail);
++	}
+ 	var ports = Array.isArray(fe.pse_ports) ? fe.pse_ports : [];
+
+ 	// Helper: GDM card
+@@ -319,28 +325,28 @@ function renderFeDiagram(fe, st) {
+ 	var npuCard = E('div', { 'class': 'soc-card', 'style': 'border-color:'+(npuActive?'#00bcd4':'var(--soc-border)') }, [
+ 		E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;margin-bottom:4px' }, [
+ 			E('span', { 'style': 'font-weight:bold;color:#00bcd4;font-size:14px' }, 'NPU'),
+-			E('span', { 'style': 'background:'+(npuActive?'#00695c':'#666')+';color:#fff;padding:1px 7px;border-radius:3px;font-size:10px;font-weight:600' }, npuActive ? _('ACTIVE') : _('OFF'))
++			E('span', { 'style': 'background:'+(npuActive?'#00695c':'#666')+';color:#fff;padding:1px 7px;border-radius:3px;font-size:10px;font-weight:600' }, npuDriverStatus(npuActive))
+ 		]),
+-		E('div', { 'class': 'soc-label', 'style': 'margin-bottom:4px' }, '8x RISC-V via PCIe RAM'),
++		E('div', { 'class': 'soc-label', 'style': 'margin-bottom:4px' }, '8 核 RISC-V（专用保留内存）'),
+ 		E('div', { 'style': 'font-size:11px' }, [
+-			E('span', { 'class': 'soc-muted' }, _('Manages: ')),
+-			E('span', { 'class': 'soc-text', 'style': 'font-size:11px' }, _('PPE init, flow offload, packet processing'))
++			E('span', { 'class': 'soc-muted' }, '作用：'),
++			E('span', { 'class': 'soc-text', 'style': 'font-size:11px' }, 'PPE 初始化、流量卸载与报文处理')
+ 		])
+ 	]);
+
+ 	// PPE engines with flow count
+ 	var ppeCard = E('div', { 'class': 'soc-card', 'style': 'border-color:#2196f3' }, [
+ 		E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;margin-bottom:4px' }, [
+-			E('span', { 'style': 'font-weight:bold;color:#2196f3;font-size:14px' }, 'PPE Engines'),
++			E('span', { 'style': 'font-weight:bold;color:#2196f3;font-size:14px' }, 'PPE 引擎'),
+ 			E('span', { 'class': 'soc-label' }, 'P4 / P8')
+ 		]),
+ 		E('div', { 'style': 'display:flex;gap:16px;font-size:12px' }, [
+ 			E('span', {}, [
+-				E('span', { 'class': 'soc-muted' }, _('Bound ')),
++				E('span', { 'class': 'soc-muted' }, '已绑定 '),
+ 				E('span', { 'class': 'soc-text', 'style': 'font-weight:bold', 'id': 'fe-ppe-bound' }, (st.offload_bound||0).toString())
+ 			]),
+ 			E('span', {}, [
+-				E('span', { 'class': 'soc-muted' }, _('Total ')),
++				E('span', { 'class': 'soc-muted' }, '条目总数 '),
+ 				E('span', { 'class': 'soc-text', 'id': 'fe-ppe-total' }, (st.offload_total||0).toString())
+ 			])
+ 		])
+@@ -354,13 +360,13 @@ function renderFeDiagram(fe, st) {
+ 	// PSE port indexes follow enum FE_PSE_PORT_* for AN7581.
+ 	var portCells = ports.map(function(p) {
+ 		var info = psePortMap[p.port] || { name:'P'+p.port, label:'?', color:'#666' };
+-		var drop = p.drops > 0;
+-		return E('div', { 'class': 'soc-pse-cell', 'style': drop ? 'border-color:#f44336' : '' }, [
++		var rawCounter = p.raw_counter == null ? p.drops : p.raw_counter;
++		return E('div', { 'class': 'soc-pse-cell' }, [
+ 			E('div', { 'style': 'font-weight:600;color:'+info.color+';font-size:11px' }, 'P'+p.port+' '+info.name),
+ 			E('div', { 'style': 'display:flex;gap:8px;font-size:11px;margin-top:2px' }, [
+-				E('span', { 'class': 'soc-muted' }, 'IQ '+p.iq),
+-				E('span', { 'class': 'soc-muted' }, 'OQ '+p.oq),
+-				E('span', { 'style': drop ? 'color:#f44336' : '', 'title': _('Raw PSE port counter register') }, 'Cnt '+fmtK(p.drops))
++				E('span', { 'class': 'soc-muted', 'title': 'PSE 队列寄存器高 16 位' }, 'IQ '+p.iq),
++				E('span', { 'class': 'soc-muted', 'title': 'PSE 队列寄存器低 16 位' }, 'OQ '+p.oq),
++				E('span', { 'class': 'soc-muted', 'title': 'PSE 端口原始寄存器值；其语义尚未确认，不能等同于丢包' }, '原始计数 '+fmtK(rawCounter))
+ 			])
+ 		]);
+ 	});
+@@ -369,8 +375,8 @@ function renderFeDiagram(fe, st) {
+ 		// PSE buffer bar
+ 		E('div', { 'class': 'soc-card', 'style': 'margin-bottom:10px' }, [
+ 			E('div', { 'style': 'display:flex;justify-content:space-between;margin-bottom:4px' }, [
+-				E('span', { 'class': 'soc-text', 'style': 'font-weight:bold;font-size:13px' }, _('PSE Shared Buffer')),
+-				E('span', { 'class': 'soc-muted', 'style': 'font-size:12px' }, (fe.pse_used||0) + _(' used / ') + (fe.pse_free||0) + _(' free (') + pseP + '%)')
++				E('span', { 'class': 'soc-text', 'style': 'font-weight:bold;font-size:13px' }, 'PSE 共享缓冲'),
++				E('span', { 'class': 'soc-muted', 'style': 'font-size:12px' }, '已用 '+(fe.pse_used||0)+' / 空闲 '+(fe.pse_free||0)+'（占用 '+pseP+'%）')
+ 			]),
+ 			E('div', { 'class': 'soc-bar-track', 'style': 'height:8px' }, [
+ 				E('div', { 'style': 'background:'+pseCol+';height:100%;width:'+pseP+'%;border-radius:4px;transition:width .5s' })
+@@ -378,9 +384,9 @@ function renderFeDiagram(fe, st) {
+ 		]),
+ 		// Row 1: GDM ports
+ 		E('div', { 'class': 'soc-gdm-grid' }, [
+-			gdmCard('gdm1', 'GDM1', 'Internal Switch', '#ff9800', 'P1'),
+-			gdmCard('gdm2', 'GDM2', 'PON', '#4caf50', 'P2'),
+-			gdmCard('gdm4', 'GDM4', 'LAN2 (USXGMII 10G)', '#4caf50', 'P9')
++			gdmCard('gdm1', 'GDM1', '内部交换机（LAN2–LAN4）', '#ff9800', 'P1'),
++			gdmCard('gdm2', 'GDM2', 'PON 上行', '#4caf50', 'P2'),
++			gdmCard('gdm4', 'GDM4', 'LAN1（2.5G / 2500BASE-X）', '#4caf50', 'P9')
+ 		]),
+ 		// Row 2: CDM1/CDM2 (CPU DMA)
+ 		E('div', { 'style': 'display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px' }, [
+@@ -393,7 +399,7 @@ function renderFeDiagram(fe, st) {
+ 			npuCard
+ 		]),
+ 		// PSE port grid
+-		E('div', { 'class': 'soc-text', 'style': 'font-size:12px;font-weight:600;margin-bottom:6px' }, _('PSE Port Queue Status')),
++		E('div', { 'class': 'soc-text', 'style': 'font-size:12px;font-weight:600;margin-bottom:6px' }, 'PSE 端口队列与原始计数'),
+ 		E('div', { 'class': 'soc-pse-grid' }, portCells)
+ 	]);
+ }
+@@ -468,7 +474,7 @@ function renderOcControls() {
+ 	}},_('Apply'));
+ 	return E('div',{'style':'display:flex;align-items:center;gap:8px;flex-wrap:wrap'},[
+ 		inp, E('span',{'class':'soc-muted'},'MHz'), btn,
+-		E('span',{'class':'soc-muted','style':'font-size:85%;margin-left:8px'},_('Direct PLL programming. Governor locked to performance. Stock max: 1200 MHz. Tested stable up to 1500 MHz.'))
++		E('span',{'class':'soc-muted','style':'font-size:85%;margin-left:8px'},'直接写 PLL。操作期间会锁定为 performance 调频策略。默认 cpufreq 最高 1200 MHz；更高频率未在项目中验证，可能不稳定。')
+ 	]);
+ }
+
+@@ -620,14 +626,14 @@ return view.extend({
+ 			E('div',{'class':'cbi-section'},[
+ 				E('h3',{},_('NPU & Offload Engine')),
+ 				E('table',{'class':'table'},[
+-					E('tr',{'class':'tr'},[ E('td',{'class':'td','width':'33%'},E('strong',{},_('NPU Status'))),
++					E('tr',{'class':'tr'},[ E('td',{'class':'td','width':'33%'},E('strong',{'title':'表示 airoha-npu 平台驱动是否已绑定，不代表 NPU 负载或利用率'},'NPU 驱动状态')),
+ 						E('td',{'class':'td','id':'npu-status'}, st.npu_loaded ?
+-							E('span',{'class':'label-success'},_('Active')+(st.npu_device?' ('+st.npu_device+')':'')) :
+-							E('span',{'class':'label-danger'},_('Not Active'))) ]),
+-					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},_('Firmware / Clock / Cores'))),
+-						E('td',{'class':'td','id':'npu-info'}, (st.npu_version||'N/A')+' | '+(st.npu_clock?(st.npu_clock/1e6).toFixed(0)+' MHz':'N/A')+' | '+(st.npu_cores||0)+' cores') ]),
+-					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},_('Reserved Memory'))),
+-						E('td',{'class':'td','id':'npu-memory'}, calcTotalMem(memR)+' ('+memR.length+' regions)') ])
++						E('span',{'class':'label-success'},npuDriverStatus(true)+(st.npu_device?' ('+st.npu_device+')':'')) :
++						E('span',{'class':'label-danger'},npuDriverStatus(false))) ]),
++					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},'固件 / 时钟 / NPU 核心')),
++						E('td',{'class':'td','id':'npu-info'}, (st.npu_version||'N/A')+' | '+(st.npu_clock?(st.npu_clock/1e6).toFixed(0)+' MHz':'N/A')+' | '+npuCoreCount(st.npu_cores)) ]),
++					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},'NPU 保留内存')),
++						E('td',{'class':'td','id':'npu-memory'}, calcTotalMem(memR)+'（'+npuRegionCount(memR.length)+'）') ])
+ 				]),
+ 				// Frame Engine diagram (includes PPE flows, NPU, and Ethernet ports)
+ 				E('div',{'style':'margin-top:12px'},[ E('h4',{'class':'soc-text','style':'font-size:14px;margin-bottom:8px'},_('Frame Engine'))]),
+@@ -668,7 +674,7 @@ return view.extend({
+ 				var fs=document.getElementById('cpu-maxfreq-select'); if(fs&&!fs.matches(':focus')) fs.value=(st.cpu_max_freq||0).toString();
+
+ 				var se=document.getElementById('npu-status');
+-				if(se){se.innerHTML='';var sp=document.createElement('span');sp.className=st.npu_loaded?'label-success':'label-danger';sp.textContent=st.npu_loaded?(_('Active')+(st.npu_device?' ('+st.npu_device+')':'')):_('Not Active');se.appendChild(sp);}
++				if(se){se.innerHTML='';var sp=document.createElement('span');sp.className=st.npu_loaded?'label-success':'label-danger';sp.textContent=npuDriverStatus(st.npu_loaded)+(st.npu_device?' ('+st.npu_device+')':'');se.appendChild(sp);}
+
+ 				var fc=document.getElementById('fe-container'); if(fc){fc.innerHTML='';fc.appendChild(renderFeDiagram(fe, st));}
+ 				var wc=document.getElementById('wifi-offload-container'); if(wc){var parent=wc.parentNode; parent.replaceChild(renderWifiOffload(st), wc);}

@@ -21,30 +21,12 @@ for feed in feeds/*/.git; do
     name=${feed%/.git}
     printf '%s %s\n' "${name##*/}" "$(git -C "$name" rev-parse HEAD)"
 done > "$output/feed-revisions"
+printf '%s\n' \
+    'supervisor-go=7be7998729bd09ad57a0307cf54703587dae80a0' \
+    'airoha-status=35f02a46fe65797b71e1ef3a3f4ce186b7c6a18e' \
+    'luci-theme-material3=38397ed978b0f9ed2d82b73d52c9a7c6bbd023ad' > "$output/imported-package-revisions"
 
-# Match the Actions baseline before applying the CT-only build overrides.
-./scripts/kconfig.pl + + configs/an7581.config configs/release.config \
-    target/linux/airoha/hg5585f-ct/research.config |
-    sed -E '/^(# )?CONFIG_TARGET_(DEVICE_)?airoha_an7581_DEVICE_/d; /^(# )?CONFIG_TARGET_DEVICE_PACKAGES_/d; /^(# )?CONFIG_(TARGET_ROOTFS_INITRAMFS|DEVEL|CCACHE|CCACHE_DIR|PACKAGE_honk|PACKAGE_luci-app-honk|PACKAGE_luci-i18n-honk-[^ =]*|PACKAGE_iwinfo|KERNEL_DEBUG_INFO|KERNEL_DEBUG_INFO_REDUCED|KERNEL_DEBUG_INFO_BTF|KERNEL_DEBUG_INFO_BTF_MODULES|KERNEL_MODULE_ALLOW_BTF_MISMATCH|KERNEL_KPROBES|KERNEL_BPF_EVENTS)(=| is not set)/d' > .config
-printf '%s\n' \
-    'CONFIG_TARGET_airoha=y' \
-    'CONFIG_TARGET_airoha_an7581=y' \
-    'CONFIG_TARGET_DEVICE_airoha_an7581_DEVICE_fiberhome_hg5585f-ct=y' \
-    'CONFIG_TARGET_ROOTFS_SQUASHFS=y' \
-    '# CONFIG_TARGET_ROOTFS_INITRAMFS is not set' \
-    'CONFIG_DEVEL=y' \
-    'CONFIG_CCACHE=y' \
-    "CONFIG_CCACHE_DIR=\"$cache/ccache\"" \
-    '# CONFIG_PACKAGE_honk is not set' \
-    '# CONFIG_PACKAGE_luci-app-honk is not set' \
-    '# CONFIG_PACKAGE_luci-i18n-honk-zh-cn is not set' \
-    '# CONFIG_PACKAGE_iwinfo is not set' >> .config
-# The wifi/offload-fixes branch ships these RV32 corrections as explicit
-# opt-ins. Enable the complete dependency chain for the CT test image.
-printf '%s\n' \
-    'CONFIG_AIROHA_MT7916_TDMA_LENGTH_GUARD=y' \
-    'CONFIG_AIROHA_MT7916_PIPELINE_ORDER=y' \
-    'CONFIG_AIROHA_MT7916_TDMA_ENQUEUE_LOCK=y' >> .config
+./scripts/merge-ct-config.sh . .config
 printf '%s\n' \
     'CONFIG_KERNEL_DEBUG_INFO=y' \
     '# CONFIG_KERNEL_DEBUG_INFO_REDUCED is not set' \
@@ -52,7 +34,9 @@ printf '%s\n' \
     'CONFIG_KERNEL_DEBUG_INFO_BTF_MODULES=y' \
     'CONFIG_KERNEL_MODULE_ALLOW_BTF_MISMATCH=y' \
     'CONFIG_KERNEL_KPROBES=y' \
-    'CONFIG_KERNEL_BPF_EVENTS=y' >> .config
+    'CONFIG_KERNEL_BPF_EVENTS=y' \
+    'CONFIG_KERNEL_CGROUP_BPF=y' \
+    'CONFIG_KERNEL_XDP_SOCKETS=y' >> .config
 if [[ ${VXLAN_LAB_TEST:-0} == 1 ]]; then
     python3 ccs/vxlan-lab-profile.py .
     cp target/linux/airoha/dts/an7581-fiberhome-hg5585f-ct.dts "$output/lab.dts"
@@ -70,6 +54,12 @@ grep -Fx 'CONFIG_TARGET_PER_DEVICE_ROOTFS=y' .config
 if grep -Eq '^CONFIG_PACKAGE_(honk|luci-app-honk|luci-i18n-honk-[^=]*)=[ym]$' .config; then
     exit 1
 fi
+for package in luci-app-airoha-npu supervisord luci-theme-argon luci-theme-material3 kmod-gre kmod-gre6 kmod-ipip kmod-vxlan kmod-wireguard kmod-veth kmod-sched-bpf kmod-xdp-sockets-diag luci-proto-vxlan luci-proto-wireguard wireguard-tools tinc xl2tpd eoip; do
+    grep -Fx "CONFIG_PACKAGE_$package=y" .config
+done
+for package in luci-app-ddns luci-app-rtp2httpd tailscale luci-app-tailscale-community; do
+    ! grep -Eq "^CONFIG_PACKAGE_$package=[ym]$" .config
+done
 cp .config "$output/resolved.config"
 if [[ ${VXLAN_REUSE_PREPARED:-0} == 1 ]]; then
     bash ccs/reuse-vxlan-kernel.sh | tee "$output/kernel-reuse.log"

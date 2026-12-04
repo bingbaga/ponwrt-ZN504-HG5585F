@@ -1,0 +1,16 @@
+diff --git a/htdocs/luci-static/resources/view/airoha_npu/status.js b/htdocs/luci-static/resources/view/airoha_npu/status.js
+--- a/htdocs/luci-static/resources/view/airoha_npu/status.js
++++ b/htdocs/luci-static/resources/view/airoha_npu/status.js
+@@ -0,0 +1,10 @@
++function flowtableDevices(st) {
++	var devs=Array.isArray(st.flowtable_devices)?st.flowtable_devices:[];
++	if(!devs.length)return E('span',{'class':'soc-muted'},_('Unavailable'));
++	return E('div',{'style':'display:flex;gap:5px;flex-wrap:wrap'},devs.map(function(d){
++		var recommended=d.recommended===true;
++		var color=d.category==='tunnel'?'#9c27b0':d.category==='bridge'?'#ff9800':d.category==='wan'?'#2196f3':d.category==='pon'?'#4caf50':'#607d8b';
++		return E('span',{'class':'soc-label','title':d.reason||'','style':'border:1px solid '+color+';color:'+color+';border-radius:3px;padding:1px 6px;'+(recommended?'font-weight:600;':'')},d.name+(recommended?' *':''));
++	}));
++}
++function renderFlowtableSection(st) {
++	return E('tr',{'class':'tr'},[E('td',{'class':'td','width':'33%'},E('strong',{'title':'Physical bridge/DSA ports and tunnel interfaces that may need a flowtable ingress hook'},'可加入 flowtable 的设备')),E('td',{'class':'td','id':'flowtable-devices'},flowtableDevices(st))]);
++}

@@ -1,0 +1,107 @@
+diff --git a/htdocs/luci-static/resources/view/airoha_npu/status.js b/htdocs/luci-static/resources/view/airoha_npu/status.js
+index 08b8bf3..64a9e98 100644
+--- a/htdocs/luci-static/resources/view/airoha_npu/status.js
++++ b/htdocs/luci-static/resources/view/airoha_npu/status.js
+@@ -24,6 +24,28 @@ var themeCSS = '\
+ .soc-gdm-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px}\
+ .soc-gdm-grid .soc-card{min-width:0}\
+ .soc-cdm-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:10px}\
++#wifi-offload-container{min-width:0;letter-spacing:0}\
++#wifi-offload-container .wifi-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px}\
++#wifi-offload-container h4{font-size:14px;font-weight:600;margin:18px 0 10px;color:var(--soc-text)}\
++#wifi-offload-container .wifi-table{display:table!important;width:100%;table-layout:fixed;border-collapse:collapse;margin:0 0 12px}\
++#wifi-offload-container .wifi-table tr{display:table-row!important}\
++#wifi-offload-container .wifi-table tbody{display:table-row-group!important}\
++#wifi-offload-container .wifi-table thead{display:table-header-group!important}\
++#wifi-offload-container .wifi-table th,#wifi-offload-container .wifi-table td{display:table-cell!important;padding:10px 12px;vertical-align:middle;line-height:1.5;border-bottom:1px solid var(--soc-border);overflow-wrap:anywhere;color:var(--soc-text);font-size:13px}\
++#wifi-offload-container .wifi-table th{font-weight:600;text-align:left;background:var(--soc-table-header-bg)}\
++#wifi-offload-container .wifi-table td:first-child{color:var(--soc-muted)}\
++#wifi-offload-container .wifi-table td:not(:first-child),#wifi-offload-container .wifi-table th:not(:first-child){text-align:right;font-variant-numeric:tabular-nums}\
++#wifi-offload-container .wifi-summary td:first-child{width:48%}\
++#wifi-offload-container .wifi-badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:12px;font-weight:600;white-space:nowrap;color:#217657;background:rgba(33,118,87,.12)}\
++#wifi-offload-container .wifi-badge.waiting{color:#a16a13;background:rgba(161,106,19,.12)}\
++#wifi-offload-container .wifi-queue{min-width:0;margin-bottom:12px}\
++#wifi-offload-container .wifi-queue-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:8px;font-size:13px;color:var(--soc-text)}\
++#wifi-offload-container .wifi-queue-head span{font-variant-numeric:tabular-nums}\
++#wifi-offload-container .wifi-track{height:22px;position:relative;background:var(--soc-bar-track);border-radius:4px;overflow:hidden}\
++#wifi-offload-container .wifi-fill{height:100%;transition:width .4s}\
++#wifi-offload-container .wifi-percent{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--soc-text);font-size:12px;font-weight:600;font-variant-numeric:tabular-nums}\
++#wifi-offload-container .wifi-queue-meta{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:7px;font-size:12px;color:var(--soc-muted)}\
++@media(max-width:760px){#wifi-offload-container .wifi-columns{grid-template-columns:minmax(0,1fr);gap:0}#wifi-offload-container .wifi-table th,#wifi-offload-container .wifi-table td{padding:9px 8px}}\
+ /* PPE table responsive wrapper */\
+ .soc-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -1px}\
+ .soc-table-wrap .table{min-width:600px;margin-bottom:0}\
+@@ -179,37 +201,50 @@ function renderWifiOffload(st) {
+ 	var resources = w.resources || {};
+ 	var queues = ['queue0','queue1'].map(function(k) {
+ 		var q = w[k] || {}, usage = wifiQueueUsage(q);
+-		return E('div',{'style':'min-width:0'},[
+-			E('strong',{},'PPE TDMA '+k),
+-			E('div',{},q.enabled === 0 ? 'Disabled' : usage ? usage.used+' / '+usage.capacity+' ('+(usage.used*100/usage.capacity).toFixed(1)+'%)' : 'N/A'),
+-			usage ? E('progress',{'max':usage.capacity,'value':usage.used,'style':'width:100%;height:14px','aria-label':'PPE TDMA '+k+' occupancy'}) : null,
+-			E('div',{},'Full: '+number(q.full_observations)+' | Timeouts: '+number(q.capacity_timeouts))
++		var pct = usage ? usage.used*100/usage.capacity : 0;
++		return E('div',{'class':'wifi-queue'},[
++			E('div',{'class':'wifi-queue-head'},[E('strong',{},'PPE TDMA '+k.slice(-1)),E('span',{},usage ? number(usage.used)+' / '+number(usage.capacity) : q.enabled === 0 ? '未启用' : 'N/A')]),
++			E('div',{'class':'wifi-track','role':'progressbar','aria-label':'PPE TDMA '+k.slice(-1),'aria-valuemin':0,'aria-valuemax':usage?usage.capacity:null,'aria-valuenow':usage?usage.used:null},[
++				E('div',{'class':'wifi-fill','style':'width:'+pct+'%;background:'+(pct>=90?'#d7544a':pct>=70?'#d49b35':'#54b38a')}),
++				E('span',{'class':'wifi-percent'},usage ? pct.toFixed(1)+'%' : q.enabled===0?'未启用':'N/A')
++			]),
++			E('div',{'class':'wifi-queue-meta'},[E('span',{},'队列满 '+number(q.full_observations)),E('span',{},'容量超时 '+number(q.capacity_timeouts))])
+ 		]);
+ 	});
+ 	var gates = ['ready','ppe_initialized','npu_attached','authorized'];
+ 	var active = w.available === true && gates.every(function(k) { return Number(w[k]) > 0; });
+-	var rows = ['submitted','forwarded','host_rx','ppe_misses','original_fallback','tx_done','backpressure','tx_dest_full'].map(function(k) {
+-		return E('tr', {'class':'tr'}, [E('td',{'class':'td'},k), E('td',{'class':'td'},number(b0[k])), E('td',{'class':'td'},number(b1[k]))]);
+-	});
+-	['submitted','forwarded','host_rx','tx_done'].forEach(function(k) {
+-		rows.push(E('tr',{'class':'tr'},[E('td',{'class':'td'},k+' / s'),E('td',{'class':'td'},rate('band0',k)),E('td',{'class':'td'},rate('band1',k))]));
+-	});
++	function row(label,value,title) { return E('tr',{},[E('td',{'title':title||label},label),E('td',{},value)]); }
++	function badge(ok,text) { return E('span',{'class':'wifi-badge'+(ok?'':' waiting')},text); }
++	function gate(k) { return w[k]==null ? 'N/A' : badge(Number(w[k])>0,Number(w[k])>0?'已就绪':'未就绪'); }
++	var labels = {submitted:'提交 PPE',forwarded:'NPU 转发',host_rx:'返回主机',ppe_misses:'PPE 未命中',original_fallback:'软件回退',tx_done:'TX 完成',backpressure:'背压事件',tx_dest_full:'TX 目的队列满'};
++	function bandTable(keys,rates) {
++		return E('table',{'class':'table wifi-table'},[
++			E('colgroup',{},[E('col',{'style':'width:40%'}),E('col',{'style':'width:30%'}),E('col',{'style':'width:30%'})]),
++			E('thead',{},[E('tr',{},[E('th',{},rates?'速率 · 包/秒':'累计计数'),E('th',{},'2.4 GHz'),E('th',{},'5 GHz')])]),
++			E('tbody',{},keys.map(function(k) { return E('tr',{},[E('td',{'title':k},labels[k]),E('td',{'title':number(b0[k])},rates?rate('band0',k).replace(' pkt/s',''):number(b0[k])),E('td',{'title':number(b1[k])},rates?rate('band1',k).replace(' pkt/s',''):number(b1[k]))]); }))
++		]);
++	}
++	var rateTable = bandTable(['submitted','forwarded','host_rx','tx_done'],true);
++	var counterTable = bandTable(['submitted','forwarded','host_rx','ppe_misses','original_fallback','tx_done','backpressure','tx_dest_full'],false);
+ 	wifiOffloadPrevious = {time:now,data:w};
+ 	return E('div', {'id':'wifi-offload-container','class':'cbi-section'}, [
+ 		E('h3',{},'WiFi Offload'),
+-		E('div',{'style':'display:flex;gap:12px;flex-wrap:wrap;margin-bottom:12px'},[
+-			E('span',{'class':active?'label-success':'label-warning'},!w.available?'Unavailable':active?'Prepared':'Not Ready')
+-		].concat(gates.map(function(k) { return E('span',{},k+': '+number(w[k])); }))),
+-		E('div',{'style':'display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px'},[
+-			E('span',{},'Shared tokens: '+number(resources.token_active)),
+-			E('span',{},'Shared packet IDs: '+number(resources.packet_id_active)),
+-			E('span',{},'PPE in-flight: '+number(w.inflight)),
+-			E('span',{},'NPU core utilization: N/A')
++		E('div',{'class':'wifi-columns'},[
++			E('div',{},[E('h4',{},'状态与授权'),E('table',{'class':'table wifi-table wifi-summary'},[E('tbody',{},[
++				row('卸载状态',badge(active,!w.available?'数据不可用':active?'已准备':'未就绪')),
++				row('数据面',gate('ready'),'ready'),row('PPE 初始化',gate('ppe_initialized'),'ppe_initialized'),
++				row('NPU 挂接',gate('npu_attached'),'npu_attached'),row('授权客户端',number(w.authorized),'authorized')
++			])])]),
++			E('div',{},[E('h4',{},'共享资源'),E('table',{'class':'table wifi-table wifi-summary'},[E('tbody',{},[
++				row('活跃 Token',number(resources.token_active),'token_active'),row('活跃 Packet ID',number(resources.packet_id_active),'packet_id_active'),
++				row('PPE 在途包',number(w.inflight),'inflight'),row('NPU 核心利用率','N/A'),row('采样间隔','5 秒')
++			])])])
+ 		]),
+-		E('div',{'style':'display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-bottom:12px'},queues),
+-		E('div',{'style':'overflow-x:auto'},[E('table',{'class':'table'},[
+-			E('tr',{'class':'tr'},[E('th',{'class':'th'},'Counter'),E('th',{'class':'th'},'band0 / 2.4 GHz'),E('th',{'class':'th'},'band1 / 5 GHz')])
+-		].concat(rows))])
++		E('h4',{},'PPE 队列占用'),E('div',{'class':'wifi-columns'},queues),
++		E('div',{'class':'wifi-columns'},[
++			E('div',{},[E('h4',{},'实时速率'),rateTable]),
++			E('div',{},[E('h4',{},'双频累计统计'),counterTable])
++		])
+ 	]);
+ }
+ function calcTotalMem(regions) {
