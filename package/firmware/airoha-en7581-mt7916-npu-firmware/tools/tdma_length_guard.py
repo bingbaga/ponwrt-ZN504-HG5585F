@@ -1,5 +1,7 @@
 import argparse
 import hashlib
+
+FINAL_SHA256 = '70169b2f4ef266bf74ce546bf8daafd3b7fced198cfdab70ca8f6ab4d6d0189b'
 from pathlib import Path
 
 
@@ -10,6 +12,8 @@ GUARD = bytes.fromhex('b305c840 f915 6355b00a 97e78fba 83c7f7c6 918b')
 
 
 def guard(image):
+    if hashlib.sha256(image).hexdigest() == FINAL_SHA256:
+        return image
     if hashlib.sha256(image).hexdigest() != STOCK_SHA256:
         raise ValueError('unexpected MT7916 NPU firmware SHA256')
     if image[PATCH:PATCH + len(ORIGINAL)] != ORIGINAL:

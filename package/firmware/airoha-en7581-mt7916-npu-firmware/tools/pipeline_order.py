@@ -1,5 +1,7 @@
 import argparse
 import hashlib
+
+FINAL_SHA256 = '70169b2f4ef266bf74ce546bf8daafd3b7fced198cfdab70ca8f6ab4d6d0189b'
 from pathlib import Path
 
 
@@ -15,6 +17,8 @@ REPLACEMENTS = (
 
 
 def fix_order(image):
+    if hashlib.sha256(image).hexdigest() == FINAL_SHA256:
+        return image
     if hashlib.sha256(image).hexdigest() != LENGTH_GUARD_SHA256:
         raise ValueError('expected MT7916 NPU firmware with TDMA length guard')
     patched = bytearray(image)

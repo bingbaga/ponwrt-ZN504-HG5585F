@@ -1,5 +1,7 @@
 import argparse
 import hashlib
+
+FINAL_SHA256 = '70169b2f4ef266bf74ce546bf8daafd3b7fced198cfdab70ca8f6ab4d6d0189b'
 import struct
 from pathlib import Path
 
@@ -31,6 +33,8 @@ def jump(source, target, destination_register):
 
 
 def serialize_enqueue(image):
+    if hashlib.sha256(image).hexdigest() == FINAL_SHA256:
+        return image
     if hashlib.sha256(image).hexdigest() != ORDERED_SHA256:
         raise ValueError('expected the pinned length-guard and pipeline-order firmware')
     if image[0x5BFA:0x5BFE] != bytes.fromhex('ef405043'):
