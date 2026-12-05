@@ -228,3 +228,10 @@
   physical LAN/WAN same-tuple negatives passed. This does not enable general
   native GRE admission, optional GRE fields or IPIP template programming.
   Ordinary firmware remains probe-off, and every recovery flash retains settings.
+
+# LuCI Airoha status page
+
+- `luci-app-airoha-npu` must use the pinned upstream `airoha-status` source as a complete package baseline. Do not layer the previous local status-page patch set onto it.
+- Keep the upstream `status.js` and `luci.airoha_npu` files byte-identical to the pinned source commit. Verify both files with SHA-256 before every build.
+- The page must retain LuCI module declarations (`'require view'`, `'require poll'`, `'require rpc'`, and `'require ui'`). Never use a standalone browser script that assumes a global `rpc` object. Run `node --check` on the source and on the installed image copy before flashing.
+- If a status-page change is needed, update the pinned source snapshot or create a source-derived patch against that exact snapshot. Do not reintroduce the removed mixed-baseline patches.

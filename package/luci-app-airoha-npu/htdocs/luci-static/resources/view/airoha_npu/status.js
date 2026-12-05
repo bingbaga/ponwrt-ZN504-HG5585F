@@ -6,49 +6,25 @@
 
 var callNpuStatus = rpc.declare({ object: 'luci.airoha_npu', method: 'getStatus' });
 var callPpeEntries = rpc.declare({ object: 'luci.airoha_npu', method: 'getPpeEntries' });
+var callTokenInfo = rpc.declare({ object: 'luci.airoha_npu', method: 'getTokenInfo' });
 var callFrameEngine = rpc.declare({ object: 'luci.airoha_npu', method: 'getFrameEngine' });
 var callSetGovernor = rpc.declare({ object: 'luci.airoha_npu', method: 'setGovernor', params: ['governor'] });
 var callSetMaxFreq = rpc.declare({ object: 'luci.airoha_npu', method: 'setMaxFreq', params: ['freq'] });
 var callSetOverclock = rpc.declare({ object: 'luci.airoha_npu', method: 'setOverclock', params: ['freq_mhz'] });
 
-/* ── Theme-adaptive CSS (with dark mode + responsive + Argon optimization) ── */
+/* ── Theme-adaptive CSS ── */
 var themeCSS = '\
-.soc-card{background:var(--soc-card-bg);border:1px solid var(--soc-border);border-radius:8px;padding:14px;transition:border-color .3s,background-color .3s}\
+.soc-card{background:var(--soc-card-bg);border:1px solid var(--soc-border);border-radius:8px;padding:14px;transition:border-color .3s}\
 .soc-card-accent{border-left-width:3px;border-left-style:solid}\
 .soc-muted{color:var(--soc-muted)}\
 .soc-text{color:var(--soc-text)}\
 .soc-label{font-size:11px;color:var(--soc-muted)}\
 .soc-bar-track{background:var(--soc-bar-track);border-radius:4px;overflow:hidden}\
 .soc-pse-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:6px}\
-.soc-pse-cell{background:var(--soc-card-bg);border:1px solid var(--soc-border);border-radius:5px;padding:6px 8px;font-size:12px;transition:border-color .3s}\
+.soc-pse-cell{background:var(--soc-card-bg);border:1px solid var(--soc-border);border-radius:5px;padding:6px 8px;font-size:12px}\
+.soc-band-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-top:10px}\
 .soc-gdm-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px}\
-.soc-gdm-grid .soc-card{min-width:0}\
 .soc-cdm-grid{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:10px}\
-/* PPE table responsive wrapper */\
-.soc-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;margin:0 -1px}\
-.soc-table-wrap .table{min-width:600px;margin-bottom:0}\
-/* Touch optimization */\
-.soc-card select,.soc-card input,.soc-card button{min-height:36px}\
-/* ── Responsive: Tablet ( < 768px ) ── */\
-@media(max-width:768px){\
-  .soc-gdm-grid{grid-template-columns:1fr;gap:8px}\
-  .soc-cdm-grid{grid-template-columns:1fr;gap:8px}\
-  .soc-pse-grid{grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:4px}\
-  .soc-card{padding:12px}\
-  #fe-diagram .soc-card{padding:10px 12px}\
-}\
-/* ── Responsive: Mobile ( < 480px ) ── */\
-@media(max-width:480px){\
-  .soc-pse-grid{grid-template-columns:repeat(2,1fr);gap:4px}\
-  .soc-pse-cell{padding:5px 6px;font-size:11px}\
-  .soc-card{padding:10px;border-radius:6px}\
-  .soc-label{font-size:10px}\
-  .soc-text{font-size:13px}\
-  #cpu-freq-bar-wrap{flex-direction:column;align-items:stretch;gap:6px}\
-  #cpu-freq-bar-wrap > span{text-align:center;font-size:11px}\
-  #cpu-freq-bar-wrap > div{min-width:0;max-width:none}\
-  .soc-card select,.soc-card input,.soc-card button{min-height:44px}\
-}\
 ';
 
 function isDarkMode() {
@@ -70,100 +46,50 @@ function isDarkMode() {
 	return sheets.length > 0;
 }
 
-function isArgonTheme() {
-	// Detect Argon theme by checking for known classes or attributes (light or dark)
-	var body = document.body;
-	if (body.classList.contains('dark-theme') || body.classList.contains('argon-dark')) return true;
-	if (body.classList.contains('light-theme') || body.classList.contains('argon-light')) return true;
-	if (body.getAttribute('data-theme') === 'dark' || body.getAttribute('data-theme') === 'light') return true;
-	// Check for Argon-specific CSS variables
-	var testEl = document.createElement('div');
-	testEl.style.display = 'none';
-	document.body.appendChild(testEl);
-	var cs = window.getComputedStyle(testEl);
-	var hasArgonVar = cs.getPropertyValue('--argon-primary') !== '' || cs.getPropertyValue('--primary-color') !== '';
-	document.body.removeChild(testEl);
-	return hasArgonVar;
-}
-
 var _lastDarkMode = null;
-var _lastIsArgon = null;
 
 function injectCSS() {
 	var el = document.getElementById('soc-theme-css');
 	if (!el) { el = document.createElement('style'); el.id = 'soc-theme-css'; document.head.appendChild(el); }
-	var dark = isDarkMode();
-	var argon = isArgonTheme();
-	if (dark === _lastDarkMode && argon === _lastIsArgon) return;
-	_lastDarkMode = dark;
-	_lastIsArgon = argon;
 
-	var vars;
-	if (dark) {
-		if (argon) {
-			// Argon dark theme - optimized for Argon's visual language
-			vars = ':root{' +
-				'--soc-card-bg:#1c1c1e;' +
-				'--soc-border:#2c2c2e;' +
-				'--soc-muted:#8e8e93;' +
-				'--soc-text:#e5e5ea;' +
-				'--soc-bar-track:#2c2c2e;' +
-				'--soc-table-header-bg:#2c2c2e;' +
-				'--soc-table-border:#2c2c2e;' +
-				'}';
-		} else {
-			// Generic dark theme
-			vars = ':root{' +
-				'--soc-card-bg:#1a1a1a;' +
-				'--soc-border:#333;' +
-				'--soc-muted:#9e9e9e;' +
-				'--soc-text:#e8e8e8;' +
-				'--soc-bar-track:#2d2d2d;' +
-				'--soc-table-header-bg:#252525;' +
-				'--soc-table-border:#333;' +
-				'}';
-		}
-	} else {
-		// Light mode - keep clean and bright
-		vars = ':root{' +
-			'--soc-card-bg:#ffffff;' +
-			'--soc-border:#e0e0e0;' +
-			'--soc-muted:#757575;' +
-			'--soc-text:#212121;' +
-			'--soc-bar-track:#eeeeee;' +
-			'--soc-table-header-bg:#fafafa;' +
-			'--soc-table-border:#e0e0e0;' +
-			'}';
-	}
+	var dark = isDarkMode();
+	if (dark === _lastDarkMode) return;
+	_lastDarkMode = dark;
+
+	var vars = dark
+		? ':root{--soc-card-bg:#1e1e1e;--soc-border:#333;--soc-muted:#999;--soc-text:#e0e0e0;--soc-bar-track:#333}'
+		: ':root{--soc-card-bg:#fff;--soc-border:#d0d0d0;--soc-muted:#666;--soc-text:#222;--soc-bar-track:#e0e0e0}';
 	el.textContent = themeCSS + vars;
 }
 
 /* ── Helpers ── */
+var bandInfo = [
+	{ name: '2.4 GHz', accent: '#ff9800' },
+	{ name: '5 GHz', accent: '#2196f3' },
+	{ name: '6 GHz', accent: '#9c27b0' }
+];
 
 var psePortMap = [
-	{ name: 'CDM1', label: 'CPU DMA 1',            color: '#607d8b' },
-	{ name: 'GDM1', label: '内部交换机（LAN2–LAN4）', color: '#ff9800' },
-	{ name: 'GDM2', label: 'PON 上行',              color: '#4caf50' },
-	{ name: 'GDM3', label: '未连接',                color: '#607d8b' },
-	{ name: 'PPE1', label: 'PPE 引擎 1',            color: '#2196f3' },
-	{ name: 'CDM2', label: 'CPU DMA 2',            color: '#607d8b' },
-	{ name: 'CDM3', label: 'CPU DMA 3',            color: '#607d8b' },
-	{ name: 'CDM4', label: 'CPU DMA 4',            color: '#607d8b' },
-	{ name: 'PPE2', label: 'PPE 引擎 2',            color: '#2196f3' },
-	{ name: 'GDM4', label: 'LAN1 2.5G',            color: '#4caf50' },
-	{ name: 'CDM5', label: 'CPU DMA 5',            color: '#607d8b' }
+	{ name: 'CDM1', label: 'CPU DMA 1',   color: '#607d8b' },
+	{ name: 'GDM1', label: 'Switch 1G',   color: '#ff9800' },
+	{ name: 'GDM2', label: 'WAN 10G',     color: '#4caf50' },
+	{ name: 'GDM3', label: 'GDM3',        color: '#607d8b' },
+	{ name: 'PPE1', label: 'PPE Eng 1',   color: '#2196f3' },
+	{ name: 'CDM2', label: 'CPU DMA 2',   color: '#607d8b' },
+	{ name: 'CDM3', label: 'CDM3',        color: '#607d8b' },
+	{ name: 'CDM4', label: 'WDMA WiFi',   color: '#9c27b0' },
+	{ name: 'PPE2', label: 'PPE Eng 2',   color: '#2196f3' },
+	{ name: 'GDM4', label: 'LAN2 10G',    color: '#4caf50' }
 ];
 
 function fmtFreq(khz) { return (!khz || khz === 0) ? 'N/A' : (khz / 1000).toFixed(0) + ' MHz'; }
-function npuDriverStatus(loaded) { return loaded ? '已绑定' : '未绑定'; }
-function npuCoreCount(count) { return (count||0) + ' 核'; }
-function npuRegionCount(count) { return (count||0) + ' 个区域'; }
 function fmtK(n) {
 	if (!n || n === 0) return '0';
 	if (n >= 1e6) return (n / 1e6).toFixed(1) + 'M';
 	if (n >= 1e3) return (n / 1e3).toFixed(1) + 'K';
 	return n.toString();
 }
+
 function calcTotalMem(regions) {
 	var t = 0;
 	(regions || []).forEach(function(r) {
@@ -173,14 +99,75 @@ function calcTotalMem(regions) {
 	return t >= 1024 ? (t/1024).toFixed(0)+' MiB' : t+' KiB';
 }
 
+function tokenHealth(c, s) {
+	if (!s) return { text: 'N/A', color: '#888' };
+	var p = c/s*100;
+	return p < 50 ? { text:'Healthy', color:'#4caf50' } : p < 80 ? { text:'Warning', color:'#ff9800' } : { text:'Critical', color:'#f44336' };
+}
 
-/* ── Frame Engine Diagram (NPU, PPE, and Ethernet offload) ── */
-function renderFeDiagram(fe, st) {
-	st = st || {};
-	if (!fe || fe.error) {
-		var detail = fe && fe.error ? '：'+fe.error : '';
-		return E('div', { 'class': 'soc-muted' }, 'Frame Engine 数据不可用'+detail);
-	}
+function getBandStats(ti, b) {
+	var c = Array.isArray(ti.station_counts) ? ti.station_counts : [];
+	for (var i=0;i<c.length;i++) if (c[i].band===b) return c[i];
+	return { band:b, count:0, tx_packets:0, tx_retries:0 };
+}
+
+function getTxQueue(ti, b) {
+	var q = Array.isArray(ti.tx_queues) ? ti.tx_queues : [];
+	for (var i=0;i<q.length;i++) if (q[i].band===b) return q[i];
+	return null;
+}
+
+function bandHealth(s) {
+	if (!s || s.count===0) return { text:'No clients', color:'#888' };
+	if (!s.tx_packets) return { text:'Idle', color:'#888' };
+	var r = s.tx_retries/(s.tx_packets+s.tx_retries);
+	return r>0.5 ? {text:'Poor',color:'#f44336'} : r>0.2 ? {text:'Fair',color:'#ff9800'} : {text:'Good',color:'#4caf50'};
+}
+
+function retryPct(s) {
+	if (!s || !s.tx_packets) return '-';
+	return (s.tx_retries/(s.tx_packets+s.tx_retries)*100).toFixed(1)+'%';
+}
+
+/* ── Mini Band Chip (compact for FE diagram) ── */
+function renderBandChip(band, txQ, stats) {
+	var info = bandInfo[band] || { name: 'Band '+band, accent: '#888' };
+	var id = 'band-'+band;
+	var h = bandHealth(stats);
+	var type = txQ ? txQ.type : '?';
+	var rp = retryPct(stats);
+
+	return E('div', { 'id': id, 'style': 'background:var(--soc-card-bg);border:1px solid var(--soc-border);border-left:2px solid '+info.accent+';border-radius:6px;padding:10px 12px' }, [
+		E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;margin-bottom:6px' }, [
+			E('span', { 'class': 'soc-text', 'style': 'font-size:13px;font-weight:bold' }, info.name),
+			E('span', { 'style': 'background:'+(type==='npu'?'#1565c0':'#666')+';color:#fff;padding:1px 6px;border-radius:3px;font-size:9px;font-weight:600' }, type.toUpperCase())
+		]),
+		E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;font-size:12px' }, [
+			E('div', { 'id': id+'-health', 'style': 'display:flex;align-items:center;gap:4px' }, [
+				E('span', { 'style': 'width:7px;height:7px;border-radius:50%;background:'+h.color+';display:inline-block' }),
+				E('span', { 'style': 'color:'+h.color+';font-weight:500' }, h.text)
+			]),
+			E('span', { 'id': id+'-clients', 'class': 'soc-muted' }, stats.count + ' sta'),
+			(stats.tx_packets > 0) ? E('span', { 'id': id+'-retries', 'class': 'soc-muted' }, rp) : E('span')
+		])
+	]);
+}
+
+function updateBandChip(band, stats) {
+	var id = 'band-'+band, h = bandHealth(stats);
+	var el = document.getElementById(id+'-health');
+	if (el) { el.innerHTML = ''; el.appendChild(E('span',{'style':'width:6px;height:6px;border-radius:50%;background:'+h.color+';display:inline-block'})); el.appendChild(E('span',{'style':'color:'+h.color+';font-weight:500;font-size:11px'},h.text)); }
+	var cl = document.getElementById(id+'-clients');
+	if (cl) cl.textContent = stats.count+'sta';
+	var re = document.getElementById(id+'-retries');
+	if (re) { var rp2 = retryPct(stats); re.textContent = rp2; }
+}
+
+/* ── Frame Engine Diagram (with WiFi bands, NPU, PPE flows) ── */
+function renderFeDiagram(fe, ti, st) {
+	if (!fe || fe.error) return E('div', { 'class': 'soc-muted' }, 'devmem not available on this build');
+	ti = ti || {}; st = st || {};
+
 	var ports = Array.isArray(fe.pse_ports) ? fe.pse_ports : [];
 
 	// Helper: GDM card
@@ -215,46 +202,65 @@ function renderFeDiagram(fe, st) {
 				E('span', { 'style': 'font-weight:bold;color:#607d8b;font-size:13px' }, name+' '+pse),
 				E('span', { 'class': 'soc-label' }, label)
 			]),
-			E('div', { 'class': 'soc-text', 'style': 'font-size:12px;margin-bottom:4px' }, _('HW Offload: ') + pct + '%'),
+			E('div', { 'class': 'soc-text', 'style': 'font-size:12px;margin-bottom:4px' }, 'HW Offload: '+pct+'%'),
 			E('div', { 'class': 'soc-bar-track', 'style': 'height:6px' }, [
 				E('div', { 'style': 'background:'+barCol+';height:100%;width:'+pct+'%;transition:width .5s;border-radius:4px' })
 			]),
 			E('div', { 'style': 'display:flex;justify-content:space-between;font-size:11px;margin-top:4px' }, [
-				E('span', { 'class': 'soc-muted' }, _('CPU: ') + fmtK(d.rx_cpu||0)),
-				E('span', { 'class': 'soc-muted' }, _('HWF: ') + fmtK(d.rx_hwf||0)),
-				E('span', { 'class': 'soc-muted' }, _('TX: ') + fmtK(d.tx||0))
+				E('span', { 'class': 'soc-muted' }, 'CPU: '+fmtK(d.rx_cpu||0)),
+				E('span', { 'class': 'soc-muted' }, 'HWF: '+fmtK(d.rx_hwf||0)),
+				E('span', { 'class': 'soc-muted' }, 'TX: '+fmtK(d.tx||0))
 			])
 		]);
 	}
 
+	// WiFi band chips for CDM4
+	var bandChips = [];
+	for (var b = 0; b < 3; b++) bandChips.push(renderBandChip(b, getTxQueue(ti, b), getBandStats(ti, b)));
+
+	// CDM4/WDMA + WiFi bands grouped
+	var p7 = ports[7] || { iq: 0, oq: 0, drops: 0 };
+	var cdm4WiFi = E('div', { 'class': 'soc-card soc-card-accent', 'style': 'border-left-color:#9c27b0' }, [
+		E('div', { 'style': 'display:flex;justify-content:space-between;align-items:baseline;margin-bottom:2px' }, [
+			E('span', { 'style': 'font-weight:bold;color:#9c27b0;font-size:14px' }, 'CDM4 / WDMA'),
+			E('span', { 'class': 'soc-label' }, 'P7 WiFi DMA')
+		]),
+		E('div', { 'style': 'display:flex;gap:12px;font-size:11px;margin-bottom:8px' }, [
+			E('span', { 'class': 'soc-muted' }, 'IQ '+p7.iq),
+			E('span', { 'class': 'soc-muted' }, 'OQ '+p7.oq),
+			p7.drops > 0 ? E('span', { 'style': 'color:#f44336' }, 'Drop '+fmtK(p7.drops)) : null
+		].filter(Boolean)),
+		// WiFi bands inside
+		E('div', { 'style': 'display:grid;grid-template-columns:repeat(3,1fr);gap:6px' }, bandChips)
+	]);
 
 	// NPU indicator
 	var npuActive = st.npu_loaded;
 	var npuCard = E('div', { 'class': 'soc-card', 'style': 'border-color:'+(npuActive?'#00bcd4':'var(--soc-border)') }, [
 		E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;margin-bottom:4px' }, [
 			E('span', { 'style': 'font-weight:bold;color:#00bcd4;font-size:14px' }, 'NPU'),
-			E('span', { 'style': 'background:'+(npuActive?'#00695c':'#666')+';color:#fff;padding:1px 7px;border-radius:3px;font-size:10px;font-weight:600' }, npuDriverStatus(npuActive))
+			E('span', { 'style': 'background:'+(npuActive?'#00695c':'#666')+';color:#fff;padding:1px 7px;border-radius:3px;font-size:10px;font-weight:600' }, npuActive ? 'ACTIVE' : 'OFF')
 		]),
-		E('div', { 'class': 'soc-label', 'style': 'margin-bottom:4px' }, '8 核 RISC-V（专用保留内存）'),
+		E('div', { 'class': 'soc-label', 'style': 'margin-bottom:4px' }, '8x RISC-V via PCIe RAM'),
 		E('div', { 'style': 'font-size:11px' }, [
-			E('span', { 'class': 'soc-muted' }, '作用：'),
-			E('span', { 'class': 'soc-text', 'style': 'font-size:11px' }, 'PPE 初始化、流量卸载与报文处理')
+			E('span', { 'class': 'soc-muted' }, 'Manages: '),
+			E('span', { 'class': 'soc-text', 'style': 'font-size:11px' }, 'PPE init, WDMA rings, flow stats')
 		])
 	]);
 
 	// PPE engines with flow count
 	var ppeCard = E('div', { 'class': 'soc-card', 'style': 'border-color:#2196f3' }, [
 		E('div', { 'style': 'display:flex;justify-content:space-between;align-items:center;margin-bottom:4px' }, [
-			E('span', { 'style': 'font-weight:bold;color:#2196f3;font-size:14px' }, 'PPE 引擎'),
-			E('span', { 'class': 'soc-label' }, 'P4 / P8')
+			E('span', { 'style': 'font-weight:bold;color:#2196f3;font-size:14px' }, 'PPE Engines'),
+			E('span', { 'class': 'soc-label' }, 'P4 + P8')
 		]),
 		E('div', { 'style': 'display:flex;gap:16px;font-size:12px' }, [
 			E('span', {}, [
-				E('span', { 'class': 'soc-muted' }, '已绑定 '),
+				E('span', { 'class': 'soc-muted' }, 'Bound '),
 				E('span', { 'class': 'soc-text', 'style': 'font-weight:bold', 'id': 'fe-ppe-bound' }, (st.offload_bound||0).toString())
 			]),
 			E('span', {}, [
-				E('span', { 'class': 'soc-muted' }, '条目总数 '),
+				E('span', { 'class': 'soc-muted' }, 'Total '),
 				E('span', { 'class': 'soc-text', 'id': 'fe-ppe-total' }, (st.offload_total||0).toString())
 			])
 		])
@@ -265,17 +271,17 @@ function renderFeDiagram(fe, st) {
 	var pseP = pseT>0 ? ((fe.pse_used/pseT)*100).toFixed(1) : '0';
 	var pseCol = parseFloat(pseP)>80?'#f44336':parseFloat(pseP)>50?'#ff9800':'#4caf50';
 
-	// PSE port indexes follow enum FE_PSE_PORT_* for AN7581.
-	var portCells = ports.map(function(p) {
+	// PSE port cells (skip P7 since it's shown in CDM4/WiFi section)
+	var portCells = ports.filter(function(p){ return p.port !== 7; }).map(function(p) {
 		var info = psePortMap[p.port] || { name:'P'+p.port, label:'?', color:'#666' };
-		var rawCounter = p.raw_counter == null ? p.drops : p.raw_counter;
-		return E('div', { 'class': 'soc-pse-cell' }, [
+		var drop = p.drops > 0;
+		return E('div', { 'class': 'soc-pse-cell', 'style': drop ? 'border-color:#f44336' : '' }, [
 			E('div', { 'style': 'font-weight:600;color:'+info.color+';font-size:11px' }, 'P'+p.port+' '+info.name),
 			E('div', { 'style': 'display:flex;gap:8px;font-size:11px;margin-top:2px' }, [
-				E('span', { 'class': 'soc-muted', 'title': 'PSE 队列寄存器高 16 位' }, 'IQ '+p.iq),
-				E('span', { 'class': 'soc-muted', 'title': 'PSE 队列寄存器低 16 位' }, 'OQ '+p.oq),
-				E('span', { 'class': 'soc-muted', 'title': 'PSE 端口原始寄存器值；其语义尚未确认，不能等同于丢包' }, '原始计数 '+fmtK(rawCounter))
-			])
+				E('span', { 'class': 'soc-muted' }, 'IQ '+p.iq),
+				E('span', { 'class': 'soc-muted' }, 'OQ '+p.oq),
+				drop ? E('span', { 'style': 'color:#f44336' }, fmtK(p.drops)) : null
+			].filter(Boolean))
 		]);
 	});
 
@@ -283,8 +289,8 @@ function renderFeDiagram(fe, st) {
 		// PSE buffer bar
 		E('div', { 'class': 'soc-card', 'style': 'margin-bottom:10px' }, [
 			E('div', { 'style': 'display:flex;justify-content:space-between;margin-bottom:4px' }, [
-				E('span', { 'class': 'soc-text', 'style': 'font-weight:bold;font-size:13px' }, 'PSE 共享缓冲'),
-				E('span', { 'class': 'soc-muted', 'style': 'font-size:12px' }, '已用 '+(fe.pse_used||0)+' / 空闲 '+(fe.pse_free||0)+'（占用 '+pseP+'%）')
+				E('span', { 'class': 'soc-text', 'style': 'font-weight:bold;font-size:13px' }, 'PSE Shared Buffer'),
+				E('span', { 'class': 'soc-muted', 'style': 'font-size:12px' }, (fe.pse_used||0)+' used / '+(fe.pse_free||0)+' free ('+pseP+'%)')
 			]),
 			E('div', { 'class': 'soc-bar-track', 'style': 'height:8px' }, [
 				E('div', { 'style': 'background:'+pseCol+';height:100%;width:'+pseP+'%;border-radius:4px;transition:width .5s' })
@@ -292,14 +298,15 @@ function renderFeDiagram(fe, st) {
 		]),
 		// Row 1: GDM ports
 		E('div', { 'class': 'soc-gdm-grid' }, [
-			gdmCard('gdm1', 'GDM1', '内部交换机（LAN2–LAN4）', '#ff9800', 'P1'),
-			gdmCard('gdm2', 'GDM2', 'PON 上行', '#4caf50', 'P2'),
-			gdmCard('gdm4', 'GDM4', 'LAN1（2.5G / 2500BASE-X）', '#4caf50', 'P9')
+			gdmCard('gdm1', 'GDM1', 'Internal Switch (1G LAN3/4)', '#ff9800', 'P1'),
+			gdmCard('gdm2', 'GDM2', 'WAN (USXGMII 10G)', '#4caf50', 'P2'),
+			gdmCard('gdm4', 'GDM4', 'LAN2 (USXGMII 10G)', '#4caf50', 'P9')
 		]),
-		// Row 2: CDM1/CDM2 (CPU DMA)
-		E('div', { 'style': 'display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px' }, [
+		// Row 2: CDM1/CDM2 (CPU) + CDM4/WiFi
+		E('div', { 'style': 'display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;margin-bottom:10px' }, [
 			cdmCard('cdm1', 'CDM1', 'CPU DMA 1', 'P0'),
 			cdmCard('cdm2', 'CDM2', 'CPU DMA 2', 'P5'),
+			cdm4WiFi
 		]),
 		// Row 3: PPE + NPU
 		E('div', { 'style': 'display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px' }, [
@@ -307,47 +314,39 @@ function renderFeDiagram(fe, st) {
 			npuCard
 		]),
 		// PSE port grid
-		E('div', { 'class': 'soc-text', 'style': 'font-size:12px;font-weight:600;margin-bottom:6px' }, 'PSE 端口队列与原始计数'),
+		E('div', { 'class': 'soc-text', 'style': 'font-size:12px;font-weight:600;margin-bottom:6px' }, 'PSE Port Queue Status'),
 		E('div', { 'class': 'soc-pse-grid' }, portCells)
 	]);
 }
 
 /* ── CPU Frequency ── */
-function freqBarState(hw, min, max, pll, gov, freqSource) {
+function freqBarState(hw, min, max, pll, gov) {
 	var oc = gov==='performance' && pll>0 && (pll*1000)>max;
-	return { freq: oc ? pll*1000 : Math.min(hw,max), max: oc ? pll*1000 : max, oc: oc, source: freqSource || 'cpufreq' };
+	return { freq: oc ? pll*1000 : Math.min(hw,max), max: oc ? pll*1000 : max, oc: oc };
 }
-function renderFreqBar(hw, min, max, pll, gov, freqSource) {
+
+function renderFreqBar(hw, min, max, pll, gov) {
 	if (!max) return E('span',{},'N/A');
-	var s = freqBarState(hw,min,max,pll,gov,freqSource);
+	var s = freqBarState(hw,min,max,pll,gov);
 	var pct = Math.round(((s.freq-min)/(s.max-min))*100);
 	pct = Math.max(0,Math.min(100,pct));
 	var bg = s.oc ? 'linear-gradient(90deg,#e65100,#ff9800)' : 'linear-gradient(90deg,#2e7d32,#66bb6a)';
 	var label = s.oc ? (pll+' MHz (OC)') : fmtFreq(s.freq);
-	// PLL fallback indicator
-	var pllBadge = '';
-	if (s.source === 'pll') {
-		pllBadge = ' <span style="background:#ff9800;color:#fff;padding:1px 5px;border-radius:3px;font-size:9px;font-weight:600;margin-left:6px;">' + _('PLL Estimate') + '</span>';
-	}
+
 	return E('div', { 'id':'cpu-freq-bar-wrap', 'style':'display:flex;align-items:center;gap:10px' }, [
 		E('span', { 'class':'soc-muted', 'style':'font-size:90%' }, fmtFreq(min)),
 		E('div', { 'style':'flex:1;border-radius:4px;height:22px;position:relative;min-width:180px;max-width:350px;overflow:hidden', 'class':'soc-bar-track' }, [
 			E('div', { 'id':'cpu-freq-fill', 'style':'background:'+bg+';height:100%;border-radius:4px;width:'+pct+'%;transition:width .5s' }),
-			E('span', { 'id':'cpu-freq-text', 'style':'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:13px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6)' },
-				E('span', { 'id': 'cpu-freq-label' }, label + pllBadge)
-			)
+			E('span', { 'id':'cpu-freq-text', 'style':'position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:13px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6)' }, label)
 		]),
 		E('span', { 'id':'cpu-freq-max-label', 'class':'soc-muted', 'style':'font-size:90%' }, fmtFreq(s.max))
 	]);
 }
-function updateFreqBar(hw, min, max, pll, gov, freqSource) {
-	var s = freqBarState(hw,min,max,pll,gov,freqSource);
-	var el = document.getElementById('cpu-freq-label'), fl = document.getElementById('cpu-freq-fill'), ml = document.getElementById('cpu-freq-max-label');
-	if (el) {
-		var label = s.oc ? (pll+' MHz (OC)') : fmtFreq(s.freq);
-		var pllBadge = s.source === 'pll' ? ' <span style="background:#ff9800;color:#fff;padding:1px 5px;border-radius:3px;font-size:9px;font-weight:600;margin-left:6px;">' + _('PLL Estimate') + '</span>' : '';
-		el.innerHTML = label + pllBadge;
-	}
+
+function updateFreqBar(hw, min, max, pll, gov) {
+	var s = freqBarState(hw,min,max,pll,gov);
+	var el = document.getElementById('cpu-freq-text'), fl = document.getElementById('cpu-freq-fill'), ml = document.getElementById('cpu-freq-max-label');
+	if (el) el.textContent = s.oc ? (pll+' MHz (OC)') : fmtFreq(s.freq);
 	if (fl && s.max>0) { var pct=Math.max(0,Math.min(100,Math.round(((s.freq-min)/(s.max-min))*100))); fl.style.width=pct+'%'; fl.style.background=s.oc?'linear-gradient(90deg,#e65100,#ff9800)':'linear-gradient(90deg,#2e7d32,#66bb6a)'; }
 	if (ml) ml.textContent = fmtFreq(s.max);
 }
@@ -360,6 +359,7 @@ function renderGovSelect(avail, active) {
 		callSetGovernor(g).then(function(r){ev.target.disabled=false;if(r&&r.error) ui.addNotification(null,E('p',{},_('Error: ')+r.error),'error');}).catch(function(){ev.target.disabled=false;});
 	}}, gs.map(function(g){return E('option',{'value':g,'selected':g===active?'':null},g);}));
 }
+
 function renderMaxFreqSelect(avail, cur) {
 	var fs = (avail||'').trim().split(/\s+/).filter(Boolean);
 	if (!fs.length) return E('span',{},'N/A');
@@ -368,112 +368,28 @@ function renderMaxFreqSelect(avail, cur) {
 		callSetMaxFreq(parseInt(f)).then(function(r){ev.target.disabled=false;if(r&&r.error) ui.addNotification(null,E('p',{},_('Error: ')+r.error),'error');}).catch(function(){ev.target.disabled=false;});
 	}}, fs.map(function(f){return E('option',{'value':f,'selected':parseInt(f)===parseInt(cur)?'':null},(parseInt(f)/1000).toFixed(0)+' MHz');}));
 }
+
 function renderOcControls() {
 	var inp = E('input',{'id':'oc-freq-input','type':'number','min':'500','max':'1600','step':'50','value':'1400','class':'cbi-input-text','style':'width:100px'});
 	var btn = E('button',{'class':'cbi-button cbi-button-action','style':'margin-left:8px','click':function(){
 		var f=parseInt(document.getElementById('oc-freq-input').value);
-		if(isNaN(f)||f<500||f>1600){ui.addNotification(null,E('p',{},_('Frequency must be 500-1600 MHz')),'error');return;}
-		if(f>1400&&!confirm(_('Frequencies above 1400 MHz may be unstable. Continue?'))) return;
+		if(isNaN(f)||f<500||f>1600){ui.addNotification(null,E('p',{},_('Must be 500-1600 MHz')),'error');return;}
+		if(f>1400&&!confirm('Frequencies above 1400 MHz may be unstable. Continue?')) return;
 		btn.disabled=true;btn.textContent=_('Applying...');
 		callSetOverclock(f).then(function(r){btn.disabled=false;btn.textContent=_('Apply');
-			if(r&&r.error) ui.addNotification(null,E('p',{},_('Overclock failed: ')+r.error),'error');
+			if(r&&r.error) ui.addNotification(null,E('p',{},_('Failed: ')+r.error),'error');
 			else if(r&&r.result==='ok') ui.addNotification(null,E('p',{},_('CPU set to ')+r.actual_mhz+' MHz'),'info');
 		}).catch(function(e){btn.disabled=false;btn.textContent=_('Apply');});
 	}},_('Apply'));
 	return E('div',{'style':'display:flex;align-items:center;gap:8px;flex-wrap:wrap'},[
 		inp, E('span',{'class':'soc-muted'},'MHz'), btn,
-		E('span',{'class':'soc-muted','style':'font-size:85%;margin-left:8px'},'直接写 PLL。操作期间会锁定为 performance 调频策略。默认 cpufreq 最高 1200 MHz；更高频率未在项目中验证，可能不稳定。')
+		E('span',{'class':'soc-muted','style':'font-size:85%;margin-left:8px'},_('Direct PLL. Stock max 1200 MHz. Stable up to 1500 MHz.'))
 	]);
 }
 
 /* ── PPE Table ── */
-var ppeFilterState = { type: 'all', state: 'all', src: '', dst: '', page: 0 };
-var ppeEntriesCache = [];
-var PPE_PAGE_SIZE = 100;
-
-function normalizePpeEntry(e) {
-	return {
-		index: e.index || '',
-		state: String(e.state || '').toUpperCase(),
-		type: String(e.type || '').toUpperCase(),
-		orig: String(e.orig || ''),
-		new_flow: String(e.new_flow || ''),
-		eth: e.eth || ''
-	};
-}
-
-function ppeEndpoint(flow, field) {
-	var labeled = new RegExp('\\b' + field + '(?:ip)?[=:]([^\\s,]+)', 'i').exec(flow || '');
-	if (labeled) return labeled[1];
-	var parts = String(flow || '').split(/\s*->\s*/);
-	if (parts.length !== 2) return '';
-	return field === 'src' ? parts[0] : parts[1];
-}
-
-function ppeFieldMatches(entry, field, query) {
-	if (!query) return true;
-	var q = String(query).trim().toLowerCase();
-	if (!q) return true;
-	return ppeEndpoint(entry.orig, field).toLowerCase().indexOf(q) >= 0;
-}
-
-function filterPpeEntries(entries, filters) {
-	filters = filters || ppeFilterState;
-	return (entries || []).map(normalizePpeEntry).filter(function(e) {
-		var baseType = e.type.split(/\s+/)[0];
-		return (filters.type === 'all' || baseType === filters.type.toUpperCase()) &&
-			(filters.state === 'all' || e.state === filters.state.toUpperCase()) &&
-			ppeFieldMatches(e, 'src', filters.src) && ppeFieldMatches(e, 'dst', filters.dst);
-	});
-}
-
-function ppeFilterControls() {
-	function select(id, values, current, label) {
-		return E('label', { 'class': 'soc-muted', 'style': 'display:flex;align-items:center;gap:5px' }, [
-			E('span', {}, label),
-			E('select', { 'id': id, 'class': 'cbi-input-select', 'change': function(ev) {
-				ppeFilterState[id === 'ppe-filter-type' ? 'type' : 'state'] = ev.target.value;
-				ppeFilterState.page = 0;
-				refreshPpeTable(ppeEntriesCache);
-			}}, values.map(function(v) { return E('option', { 'value': v, 'selected': v === current ? '' : null }, v === 'all' ? _('All') : v); }))
-		]);
-	}
-	function input(id, key, placeholder) {
-		return E('input', { 'id': id, 'class': 'cbi-input-text', 'type': 'search', 'placeholder': placeholder,
-			'aria-label': placeholder, 'style': 'width:240px;max-width:100%;min-width:0',
-			'value': ppeFilterState[key], 'input': function(ev) {
-				ppeFilterState[key] = ev.target.value;
-				ppeFilterState.page = 0;
-				refreshPpeTable(ppeEntriesCache);
-			}
-		});
-	}
-	return E('div', { 'id': 'ppe-filter-controls', 'style': 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0 0 10px' }, [
-		select('ppe-filter-type', ['all', 'IPv4', 'IPv6'], ppeFilterState.type, _('Type')),
-		select('ppe-filter-state', ['all', 'BND', 'UNB'], ppeFilterState.state, _('State')),
-		input('ppe-filter-src', 'src', _('Source')),
-		input('ppe-filter-dst', 'dst', _('Destination')),
-		E('button', { 'class': 'cbi-button', 'click': function() {
-			ppeFilterState.type = 'all'; ppeFilterState.state = 'all'; ppeFilterState.src = ''; ppeFilterState.dst = ''; ppeFilterState.page = 0;
-			['ppe-filter-type', 'ppe-filter-state'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = 'all'; });
-			['ppe-filter-src', 'ppe-filter-dst'].forEach(function(id) { var el = document.getElementById(id); if (el) el.value = ''; });
-			refreshPpeTable(ppeEntriesCache);
-		}}, _('Clear')),
-		E('button', { 'id': 'ppe-prev', 'type': 'button', 'class': 'cbi-button', 'title': _('Previous page'), 'aria-label': _('Previous page'), 'click': function() {
-			ppeFilterState.page = Math.max(0, ppeFilterState.page - 1); refreshPpeTable(ppeEntriesCache);
-		}}, '\u2190'),
-		E('button', { 'id': 'ppe-next', 'type': 'button', 'class': 'cbi-button', 'title': _('Next page'), 'aria-label': _('Next page'), 'click': function() {
-			ppeFilterState.page++; refreshPpeTable(ppeEntriesCache);
-		}}, '\u2192'),
-		E('span', { 'id': 'ppe-filter-count', 'class': 'soc-muted', 'aria-live': 'polite' })
-	]);
-}
-
-function renderPpeRows(entries, filters) {
-	var filtered = filterPpeEntries(entries, filters);
-	var start = (filters.page || 0) * PPE_PAGE_SIZE;
-	if (!filtered.length) return [E('tr', {}, [E('td', { 'colspan': '6', 'class': 'td' }, _('No matching entries'))])];
-	return filtered.slice(start, start + PPE_PAGE_SIZE).map(function(e) {
+function renderPpeRows(entries) {
+	return entries.slice(0,100).map(function(e) {
 		var eth = e.eth||''; if(eth==='00:00:00:00:00:00->00:00:00:00:00:00') eth='-';
 		return E('tr',{'class':'tr'},[
 			E('td',{'class':'td'},e.index), E('td',{'class':'td'},E('span',{'class':e.state==='BND'?'label-success':''},e.state)),
@@ -482,119 +398,86 @@ function renderPpeRows(entries, filters) {
 	});
 }
 
-function refreshPpeTable(entries) {
-	ppeEntriesCache = entries || [];
-	var filtered = filterPpeEntries(ppeEntriesCache, ppeFilterState);
-	var pages = Math.max(1, Math.ceil(filtered.length / PPE_PAGE_SIZE));
-	ppeFilterState.page = Math.min(ppeFilterState.page, pages - 1);
-	var table = document.getElementById('ppe-entries-table');
-	if (table) {
-		while (table.rows.length > 1) table.deleteRow(1);
-		renderPpeRows(ppeEntriesCache, ppeFilterState).forEach(function(row) { table.appendChild(row); });
-	}
-	var count = document.getElementById('ppe-filter-count');
-	if (count) count.textContent = filtered.length + '/' + ppeEntriesCache.length + ' ' + _('matches') + ' | ' + (ppeFilterState.page + 1) + '/' + pages;
-	var prev = document.getElementById('ppe-prev'), next = document.getElementById('ppe-next');
-	if (prev) prev.disabled = ppeFilterState.page === 0;
-	if (next) next.disabled = ppeFilterState.page >= pages - 1;
-}
-
 /* ── Main View ── */
 return view.extend({
 	load: function() {
-		return Promise.all([ callNpuStatus(), callPpeEntries(), callFrameEngine() ]);
+		return Promise.all([ callNpuStatus(), callPpeEntries(), callTokenInfo(), callFrameEngine() ]);
 	},
+
 	render: function(data) {
 		injectCSS();
-		var st = data[0]||{}, ppe = data[1]||{}, fe = data[2]||{};
+		var st = data[0]||{}, ppe = data[1]||{}, ti = data[2]||{}, fe = data[3]||{};
 		var entries = Array.isArray(ppe.entries) ? ppe.entries : [];
-		ppeEntriesCache = entries;
-		ppeFilterState.page = 0;
 		var memR = Array.isArray(st.memory_regions) ? st.memory_regions : [];
-		var freqSource = st.cpu_freq_source || 'cpufreq';
-		var cpuTemp = st.cpu_temp || 0;
-		var tempDisplay = cpuTemp > 0 ? (cpuTemp + ' °C') : 'N/A';
 
 		var view = E('div',{'class':'cbi-map'},[
 			E('h2',{},_('Airoha SoC Status')),
+
 			// CPU Frequency
 			E('div',{'class':'cbi-section'},[
 				E('h3',{},_('CPU Frequency')),
 				E('table',{'class':'table'},[
-					E('tr',{'class':'tr'},[ E('td',{'class':'td','width':'33%'},E('strong',{},_('Current Frequency'))), E('td',{'class':'td'}, renderFreqBar(st.cpu_hw_freq,st.cpu_min_freq,st.cpu_max_freq,st.pll_freq_mhz,st.cpu_governor,freqSource)) ]),
-					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},_('CPU Temperature'))), E('td',{'class':'td','id':'cpu-temp'}, tempDisplay) ]),
+					E('tr',{'class':'tr'},[ E('td',{'class':'td','width':'33%'},E('strong',{},_('Current Frequency'))), E('td',{'class':'td'}, renderFreqBar(st.cpu_hw_freq,st.cpu_min_freq,st.cpu_max_freq,st.pll_freq_mhz,st.cpu_governor)) ]),
 					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},_('Governor'))), E('td',{'class':'td'}, renderGovSelect(st.cpu_avail_governors,st.cpu_governor)) ]),
 					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},_('Max Frequency'))), E('td',{'class':'td'}, renderMaxFreqSelect(st.cpu_avail_freqs,st.cpu_max_freq)) ]),
 					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},_('Overclock'))), E('td',{'class':'td'}, renderOcControls()) ]),
 					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},_('CPU Cores'))), E('td',{'class':'td'},(st.cpu_count||0).toString()) ])
 				])
 			]),
+
 			// NPU & Frame Engine (unified)
 			E('div',{'class':'cbi-section'},[
 				E('h3',{},_('NPU & Offload Engine')),
 				E('table',{'class':'table'},[
-					E('tr',{'class':'tr'},[ E('td',{'class':'td','width':'33%'},E('strong',{'title':'表示 airoha-npu 平台驱动是否已绑定，不代表 NPU 负载或利用率'},'NPU 驱动状态')),
+					E('tr',{'class':'tr'},[ E('td',{'class':'td','width':'33%'},E('strong',{},_('NPU Status'))),
 						E('td',{'class':'td','id':'npu-status'}, st.npu_loaded ?
-						E('span',{'class':'label-success'},npuDriverStatus(true)+(st.npu_device?' ('+st.npu_device+')':'')) :
-						E('span',{'class':'label-danger'},npuDriverStatus(false))) ]),
-					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},'固件 / 时钟 / NPU 核心')),
-						E('td',{'class':'td','id':'npu-info'}, (st.npu_version||'N/A')+' | '+(st.npu_clock?(st.npu_clock/1e6).toFixed(0)+' MHz':'N/A')+' | '+npuCoreCount(st.npu_cores)) ]),
-					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},'NPU 保留内存')),
-						E('td',{'class':'td','id':'npu-memory'}, calcTotalMem(memR)+'（'+npuRegionCount(memR.length)+'）') ])
+							E('span',{'class':'label-success'},_('Active')+(st.npu_device?' ('+st.npu_device+')':'')) :
+							E('span',{'class':'label-danger'},_('Not Active'))) ]),
+					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},_('Firmware / Clock / Cores'))),
+						E('td',{'class':'td','id':'npu-info'}, (st.npu_version||'N/A')+' | '+(st.npu_clock?(st.npu_clock/1e6).toFixed(0)+' MHz':'N/A')+' | '+(st.npu_cores||0)+' cores') ]),
+					E('tr',{'class':'tr'},[ E('td',{'class':'td'},E('strong',{},_('Reserved Memory'))),
+						E('td',{'class':'td','id':'npu-memory'}, calcTotalMem(memR)+' ('+memR.length+' regions)') ])
 				]),
-				// Frame Engine diagram (includes PPE flows, NPU, and Ethernet ports)
+
+				// Frame Engine diagram (includes WiFi bands, PPE flows, NPU indicator)
 				E('div',{'style':'margin-top:12px'},[ E('h4',{'class':'soc-text','style':'font-size:14px;margin-bottom:8px'},_('Frame Engine'))]),
-				E('div',{'id':'fe-container'}, renderFeDiagram(fe, st))
+				E('div',{'id':'fe-container'}, renderFeDiagram(fe, ti, st))
 			]),
-			// PPE Flow Table - with responsive scroll wrapper
+
+			// PPE Flow Table
 			E('div',{'class':'cbi-section'},[
 				E('h3',{},_('PPE Flow Offload Entries')),
-				ppeFilterControls(),
-				E('div',{'class':'soc-table-wrap'},[
-					E('table',{'class':'table','id':'ppe-entries-table'},[
-						E('tr',{'class':'tr cbi-section-table-titles'},[
-							E('th',{'class':'th'},_('Index')), E('th',{'class':'th'},_('State')), E('th',{'class':'th'},_('Type')),
-							E('th',{'class':'th'},_('Original Flow')), E('th',{'class':'th'},_('New Flow')), E('th',{'class':'th'},_('Ethernet'))
-						])
-					].concat(renderPpeRows(entries, ppeFilterState)))
-				])
+				E('table',{'class':'table','id':'ppe-entries-table'},[
+					E('tr',{'class':'tr cbi-section-table-titles'},[
+						E('th',{'class':'th'},_('Index')), E('th',{'class':'th'},_('State')), E('th',{'class':'th'},_('Type')),
+						E('th',{'class':'th'},_('Original Flow')), E('th',{'class':'th'},_('New Flow')), E('th',{'class':'th'},_('Ethernet'))
+					])
+				].concat(renderPpeRows(entries)))
 			])
 		]);
 
 		poll.add(L.bind(function() {
-			return Promise.all([ callNpuStatus(), callPpeEntries(), callFrameEngine() ]).then(L.bind(function(d) {
+			return Promise.all([ callNpuStatus(), callPpeEntries(), callTokenInfo(), callFrameEngine() ]).then(L.bind(function(d) {
 				injectCSS();
-				var st=d[0]||{}, ppe=d[1]||{}, fe=d[2]||{};
+				var st=d[0]||{}, ppe=d[1]||{}, ti=d[2]||{}, fe=d[3]||{};
 				var entries = Array.isArray(ppe.entries)?ppe.entries:[];
-				var freqSrc = st.cpu_freq_source || 'cpufreq';
 
-				updateFreqBar(st.cpu_hw_freq,st.cpu_min_freq,st.cpu_max_freq,st.pll_freq_mhz,st.cpu_governor,freqSrc);
-
-				// Update CPU temperature
-				var tempEl = document.getElementById('cpu-temp');
-				if (tempEl) {
-					var t = st.cpu_temp || 0;
-					tempEl.textContent = t > 0 ? (t + ' °C') : 'N/A';
-				}
-
+				updateFreqBar(st.cpu_hw_freq,st.cpu_min_freq,st.cpu_max_freq,st.pll_freq_mhz,st.cpu_governor);
 				var gs=document.getElementById('cpu-governor-select'); if(gs&&!gs.matches(':focus')) gs.value=st.cpu_governor||'';
 				var fs=document.getElementById('cpu-maxfreq-select'); if(fs&&!fs.matches(':focus')) fs.value=(st.cpu_max_freq||0).toString();
 
 				var se=document.getElementById('npu-status');
-				if(se){se.innerHTML='';var sp=document.createElement('span');sp.className=st.npu_loaded?'label-success':'label-danger';sp.textContent=npuDriverStatus(st.npu_loaded)+(st.npu_device?' ('+st.npu_device+')':'');se.appendChild(sp);}
+				if(se){se.innerHTML='';var sp=document.createElement('span');sp.className=st.npu_loaded?'label-success':'label-danger';sp.textContent=st.npu_loaded?(_('Active')+(st.npu_device?' ('+st.npu_device+')':'')):_('Not Active');se.appendChild(sp);}
 
-				var fc=document.getElementById('fe-container'); if(fc){fc.innerHTML='';fc.appendChild(renderFeDiagram(fe, st));}
+				var fc=document.getElementById('fe-container'); if(fc){fc.innerHTML='';fc.appendChild(renderFeDiagram(fe, ti, st));}
 
-				refreshPpeTable(entries);
+				var tb=document.getElementById('ppe-entries-table');
+				if(tb){while(tb.rows.length>1)tb.deleteRow(1);renderPpeRows(entries).forEach(function(r){tb.appendChild(r);});}
 			},this));
 		},this), 5);
 
-		// Initialize detached controls without waiting for the first poll.
-		var initialMatches = filterPpeEntries(entries, ppeFilterState).length;
-		view.querySelector('#ppe-filter-count').textContent = initialMatches + '/' + entries.length + ' ' + _('matches') + ' | 1/' + Math.max(1, Math.ceil(initialMatches / PPE_PAGE_SIZE));
-		view.querySelector('#ppe-prev').disabled = true;
-		view.querySelector('#ppe-next').disabled = initialMatches <= PPE_PAGE_SIZE;
 		return view;
 	},
+
 	handleSaveApply: null, handleSave: null, handleReset: null
 });
