@@ -1,7 +1,7 @@
 diff --git a/root/usr/libexec/rpcd/luci.airoha_npu b/root/usr/libexec/rpcd/luci.airoha_npu
 --- a/root/usr/libexec/rpcd/luci.airoha_npu
 +++ b/root/usr/libexec/rpcd/luci.airoha_npu
-@@ -0,0 +1,50 @@
+@@ -0,0 +1,39 @@
 +get_flowtable_devices() {
 +	local output='[' first=1 dev type oper master kind category reason recommended
 +	for path in /sys/class/net/*; do
@@ -45,7 +45,7 @@ diff --git a/root/usr/libexec/rpcd/luci.airoha_npu b/root/usr/libexec/rpcd/luci.
 diff --git a/htdocs/luci-static/resources/view/airoha_npu/status.js b/htdocs/luci-static/resources/view/airoha_npu/status.js
 --- a/htdocs/luci-static/resources/view/airoha_npu/status.js
 +++ b/htdocs/luci-static/resources/view/airoha_npu/status.js
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,12 @@
 +function flowtableDevices(st) {
 +	var devs=Array.isArray(st.flowtable_devices)?st.flowtable_devices:[];
 +	if(!devs.length)return E('span',{'class':'soc-muted'},_('Unavailable'));
