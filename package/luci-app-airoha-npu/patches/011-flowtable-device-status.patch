@@ -41,6 +41,7 @@ diff --git a/root/usr/libexec/rpcd/luci.airoha_npu b/root/usr/libexec/rpcd/luci.
 +	done
 +	printf '%s]' "$output"
 +}
+
 diff --git a/htdocs/luci-static/resources/view/airoha_npu/status.js b/htdocs/luci-static/resources/view/airoha_npu/status.js
 --- a/htdocs/luci-static/resources/view/airoha_npu/status.js
 +++ b/htdocs/luci-static/resources/view/airoha_npu/status.js
