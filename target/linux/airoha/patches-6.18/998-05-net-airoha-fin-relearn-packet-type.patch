@@ -6,7 +6,7 @@ the installed software flow after the private VXLAN flow matching logic.
 
 --- a/drivers/net/ethernet/airoha/airoha_ppe.c
 +++ b/drivers/net/ethernet/airoha/airoha_ppe.c
-@@ -1251,6 +1251,9 @@
+@@ -1253,6 +1253,9 @@
  				continue;
  			}
  
