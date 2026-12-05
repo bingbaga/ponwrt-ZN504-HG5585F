@@ -236,3 +236,10 @@
 - The page must retain LuCI module declarations (`'require view'`, `'require poll'`, `'require rpc'`, and `'require ui'`). Never use a standalone browser script that assumes a global `rpc` object. Run `node --check` on the source and on the installed image copy before flashing.
 - If a status-page change is needed, update the pinned source snapshot or create a source-derived patch against that exact snapshot. Do not reintroduce the removed mixed-baseline patches.
 - The pinned upstream ACL must include the upstream read methods `getStatus`, `getPpeEntries`, `getTokenInfo`, and `getFrameEngine`. Do not remove `getTokenInfo` from `root/usr/share/rpcd/acl.d/luci-app-airoha-npu.json`, and verify the installed ACL before flashing. An `Access denied` response from `luci.airoha_npu/getTokenInfo` means the ACL and page are mixed-baseline and the build must stop.
+
+# 98K MT7916 NPU firmware provenance
+
+- HG5585F CT must use the vendor/original MT7916 98K RV32 firmware from the pinned source snapshot. The original file is 98,260 bytes with SHA-256 `d74aa2f81214fda24725529a6000bb05c22c2da6f40dfd63f0c20ef067db08af`.
+- Do not apply `tdma_length_guard`, `pipeline_order`, TDMA enqueue-lock, trampoline, or any other private binary rewrite in the normal CT build. The final image must contain the original SHA and size. These scripts and config symbols are excluded from the normal package.
+- A firmware SHA of `70169b2f4ef266bf74ce546bf8daafd3b7fced198cfdab70ca8f6ab4d6d0189b` and size 258,208 identifies the private patched image and must fail provenance validation for an original-firmware build.
+- Before flashing, compare the selected package file, CT rootfs `/lib/firmware/airoha/en7581_MT7916_npu_rv32.bin`, and the device file. Record both firmware hashes. REA comparisons must upload both exact binaries through the CCS sample helper and preserve their sample paths and digests.
