@@ -113,58 +113,6 @@ diff --git a/drivers/net/ethernet/airoha/airoha_ppe.c b/drivers/net/ethernet/air
  {
  	u32 sram_num_entries = airoha_ppe_get_total_sram_num_entries(ppe);
  	struct airoha_foe_entry *hwe = ppe->foe + hash * sizeof(*hwe);
-@@ -1018,19 +1027,44 @@
- 	return err;
- }
- 
-+static int airoha_ppe_foe_commit_entry(struct airoha_ppe *ppe,
-+				       struct airoha_foe_entry *entry,
-+				       u32 hash, bool rx_wlan)
-+{
-+	struct airoha_ppe_slot *slot = &ppe->slots[hash];
-+	int err;
-+
-+	lockdep_assert_held(&ppe_lock);
-+	airoha_intra_evict(ppe, hash);
-+	err = airoha_ppe_foe_write_entry(ppe, entry, hash, rx_wlan);
-+	slot->owner = AIROHA_PPE_SLOT_OWNER_NF;
-+	slot->generation++;
-+	slot->intra = NULL;
-+	return err;
-+}
-+
- static void airoha_ppe_foe_remove_flow(struct airoha_ppe *ppe,
- 				       struct airoha_flow_table_entry *e)
- {
-+	struct airoha_foe_entry *hwe;
-+
- 	lockdep_assert_held(&ppe_lock);
- 
- 	hlist_del_init(&e->list);
--	if (e->hash != 0xffff) {
--		e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
--		e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
--					  AIROHA_FOE_STATE_INVALID);
--		airoha_ppe_foe_commit_entry(ppe, &e->data, e->hash, false);
--		e->hash = 0xffff;
--	}
-+	if (e->hash != 0xffff &&
-+	    ppe->slots[e->hash].owner == AIROHA_PPE_SLOT_OWNER_NF &&
-+	    ppe->slots[e->hash].generation == e->slot_gen) {
-+		hwe = airoha_ppe_foe_get_entry_locked(ppe, e->hash);
-+		if (hwe && airoha_ppe_foe_compare_entry(e, hwe)) {
-+			e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
-+			e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
-+						  AIROHA_FOE_STATE_INVALID);
-+			airoha_ppe_foe_commit_entry(ppe, &e->data, e->hash, false);
-+		}
-+		ppe->slots[e->hash].owner = AIROHA_PPE_SLOT_OWNER_NONE;
-+		ppe->slots[e->hash].generation++;
-+	}
-+	e->hash = 0xffff;
- 	if (e->type == FLOW_TYPE_L2_SUBFLOW) {
- 		hlist_del_init(&e->l2_subflow_node);
- 		kfree(e);
 @@ -1157,6 +1191,8 @@
  	hwe.bridge.data = e->data.bridge.data;
  commit:
@@ -207,14 +155,6 @@ diff --git a/drivers/net/ethernet/airoha/airoha_ppe.c b/drivers/net/ethernet/air
  
  l2_lookup:
  	airoha_ppe_foe_set_bridge_addrs(&br, eth_hdr(skb));
-@@ -1273,6 +1315,7 @@
- 	e->hash = 0xffff;
- 
- 	spin_lock_bh(&ppe_lock);
-+	airoha_intra_nf_replace(ppe, &e->data);
- 	hlist_add_head(&e->list, &ppe->foe_flow[hash]);
- 	spin_unlock_bh(&ppe_lock);
- 
 @@ -1313,17 +1356,24 @@
  		u32 ib1, state;
  		int idle;

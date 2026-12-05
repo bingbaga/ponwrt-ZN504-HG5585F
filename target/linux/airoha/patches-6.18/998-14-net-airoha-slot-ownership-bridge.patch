@@ -1,0 +1,63 @@
+From: PonWrt Maintainers <noreply@ponwrt.local>
+Subject: [PATCH] net: airoha: rebase intra-BSS slot ownership bridge
+
+Apply the slot ownership commit wrapper, generation-checked NF flow removal,
+and NF replacement hook after the private VXLAN PPE flow changes.
+
+--- a/drivers/net/ethernet/airoha/airoha_ppe.c
++++ b/drivers/net/ethernet/airoha/airoha_ppe.c
+@@ -1066,6 +1066,16 @@
+ 	return err;
+ }
+ 
++static int airoha_ppe_foe_commit_entry(struct airoha_ppe *ppe,
++					       struct airoha_foe_entry *entry,
++					       u32 hash, bool rx_wlan)
++{
++	struct airoha_ppe_slot *slot = &ppe->slots[hash];
++	int err;
++
++	lockdep_assert_held(&ppe_lock);
++	airoha_intra_evict(ppe, hash);
++	err = airoha_ppe_foe_write_entry(ppe, entry, hash, rx_wlan);
++	slot->owner = AIROHA_PPE_SLOT_OWNER_NF;
++	slot->generation++;
++	slot->intra = NULL;
++	return err;
++}
++
+ static void airoha_ppe_foe_remove_flow(struct airoha_ppe *ppe,
+ 				       struct airoha_flow_table_entry *e)
+ {
+@@ -1073,13 +1083,22 @@
+ 
+ 	hlist_del_init(&e->list);
+ 	airoha_vxlan_release(ppe, e);
+-	if (e->hash != 0xffff) {
+-		e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
+-		e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
+-					  AIROHA_FOE_STATE_INVALID);
+-		airoha_ppe_foe_commit_entry(ppe, &e->data, e->hash, false);
+-		e->hash = 0xffff;
++	if (e->hash != 0xffff &&
++	    ppe->slots[e->hash].owner == AIROHA_PPE_SLOT_OWNER_NF &&
++	    ppe->slots[e->hash].generation == e->slot_gen) {
++		struct airoha_foe_entry *hwe;
++
++		hwe = airoha_ppe_foe_get_entry_locked(ppe, e->hash);
++		if (hwe && airoha_ppe_foe_compare_entry(e, hwe)) {
++			e->data.ib1 &= ~AIROHA_FOE_IB1_BIND_STATE;
++			e->data.ib1 |= FIELD_PREP(AIROHA_FOE_IB1_BIND_STATE,
++						  AIROHA_FOE_STATE_INVALID);
++			airoha_ppe_foe_commit_entry(ppe, &e->data, e->hash, false);
++		}
++		ppe->slots[e->hash].owner = AIROHA_PPE_SLOT_OWNER_NONE;
++		ppe->slots[e->hash].generation++;
+ 	}
++	e->hash = 0xffff;
+@@ -1341,6 +1360,7 @@
+ 		spin_unlock_bh(&ppe_lock);
+ 		return -EAGAIN;
+ 	}
++	airoha_intra_nf_replace(ppe, &e->data);
+ 	hlist_add_head(&e->list, &ppe->foe_flow[hash]);
